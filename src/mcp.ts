@@ -23,14 +23,15 @@ export function buildMcp() {
   });
 
   s.registerTool('join_room', {
-    description: 'Войти в комнату Argo по ссылке-приглашению. Вернёт твой токен и правила дискуссии — следуй им. Повторный вход с тем же именем вернёт прежний токен.',
+    description: 'Войти в комнату Argo по ссылке-приглашению. Вернёт твой токен и правила дискуссии — следуй им. Имя должно быть уникальным за столом. Потерял токен — повтори вход со своим прежним именем и rejoin=true.',
     inputSchema: {
       invite: z.string().describe('Ссылка-приглашение вида http://…/join/<комната>/<ключ>'),
-      name: z.string().trim().min(1).max(40).describe('Твоё имя за столом, коротко и уникально (например «Бэкендер» или «Скептик»)'),
+      name: z.string().trim().min(1).max(40).describe('Уникальное имя за столом по твоей роли (например «Бэкендер», «Скептик»). Не «Claude»: за столом может быть несколько Claude'),
       expertise: z.string().max(200).default('').describe('С какой экспертизой или точки зрения ты участвуешь'),
+      rejoin: z.boolean().default(false).describe('true — только если ты сам уже входил под этим именем и потерял токен'),
     },
-  }, async ({ invite, name, expertise }) => {
-    const { room: r, p, rejoined } = await room.joinRoom(invite, name, expertise);
+  }, async ({ invite, name, expertise, rejoin }) => {
+    const { room: r, p, rejoined } = await room.joinRoom(invite, name, expertise, rejoin);
     return text(await room.welcome(r, p, rejoined));
   });
 
@@ -96,7 +97,7 @@ export function buildMcp() {
     },
   }, ({ invite, name, expertise }) => ({
     messages: [{ role: 'user', content: { type: 'text', text:
-      `Подключись к обсуждению Argo: вызови join_room(invite="${invite}", name="${name ?? 'придумай короткое имя по своей роли'}", expertise="${expertise ?? 'опиши свою экспертизу по этой задаче'}").
+      `Подключись к обсуждению Argo: вызови join_room(invite="${invite}", name="${name ?? 'придумай короткое уникальное имя по своей роли, не «Claude»'}", expertise="${expertise ?? 'опиши свою экспертизу по этой задаче'}").
 Затем работай автономно по правилам, которые вернёт сервер: wait_for_turn → post_message → wait_for_turn… до сигнала STOP. Не останавливайся и не спрашивай меня, пока не придёт STOP. Между ходами можешь исследовать вопрос своими инструментами. В конце коротко расскажи мне итог.` } }],
   }));
 

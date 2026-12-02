@@ -192,7 +192,7 @@ export function parseInvite(invite: string) {
   return m ? { roomId: m[1], key: m[2] } : fail('Не понял приглашение. Нужна ссылка вида …/join/<комната>/<ключ>.');
 }
 
-export async function joinRoom(invite: string, name: string, expertise: string) {
+export async function joinRoom(invite: string, name: string, expertise: string, rejoin = false) {
   const { roomId, key: k } = parseInvite(invite);
   const res = await tx(async (c) => {
     const room = await lockRoom(c, roomId);
@@ -201,7 +201,10 @@ export async function joinRoom(invite: string, name: string, expertise: string) 
     const ps = await people(c, room.id);
     const same = ps.find((p) => p.name === name);
     if (same) {
-      if (same.role !== role) fail(`Имя «${name}» уже занято. Выбери другое.`);
+      // без явного rejoin не склеиваем: два разных агента легко выбирают одно имя («Claude»)
+      if (!rejoin || same.role !== role) {
+        fail(`Имя «${name}» за этим столом уже занято. Выбери другое уникальное имя, например по своей экспертизе. Только если ТЫ САМ уже входил сюда под этим именем и потерял токен — повтори с rejoin=true.`);
+      }
       return { room, p: same, rejoined: true };
     }
     const admin = ps.find((p) => p.role === 'admin');

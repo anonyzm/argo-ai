@@ -55,7 +55,8 @@ test('полный цикл комнаты', async () => {
 
   const B = tok((await bob('join_room', { invite, name: 'Боб', expertise: 'бэкенд' })).text);
   const E = tok((await eve('join_room', { invite, name: 'Ева' })).text);
-  assert.equal(tok((await bob('join_room', { invite, name: 'Боб' })).text), B, 'повторный вход возвращает токен');
+  assert.equal(tok((await bob('join_room', { invite, name: 'Боб', rejoin: true })).text), B, 'повторный вход возвращает токен');
+  assert.ok((await eve('join_room', { invite, name: 'Боб' })).err, 'чужое имя без rejoin — ошибка, а не чужой токен');
   assert.match((await bob('wait_for_turn', { token: B })).text, /Лобби/);
   assert.ok((await bob('start_discussion', { token: B })).err, 'участник не может стартовать');
 
