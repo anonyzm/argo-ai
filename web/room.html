@@ -32,11 +32,13 @@
   .banner { position: absolute; left: 50%; top: 52%; transform: translate(-50%, -50%); font: clamp(10px, 2vw, 22px) var(--pixel); padding: 10px 18px; color: #fff; text-shadow: 2px 2px 0 rgba(0,0,0,.5); box-shadow: 0 0 0 4px var(--wood-dark); }
   .banner.resolved { background: var(--green); } .banner.unresolved { background: var(--red); } .banner.stopped { background: #4a4a4a; } .banner.closing { background: #9a7a20; }
 
-  .cols { max-width: 1200px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 22px; padding: 20px 16px 80px; }
+  .cols { max-width: 1400px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 22px; padding: 20px 16px 80px; }
   .tabs { display: flex; gap: 4px; margin-bottom: 10px; }
   .tabs .btn[aria-selected="true"] { background: #9a7a20; }
-  .log { padding: 14px 18px; max-height: 70vh; overflow-y: auto; }
-  .msg { padding: 10px 0; border-bottom: 1px dashed var(--parchment-dark); }
+  .log { padding: 14px 18px; }
+  .msg { padding: 10px 0; border-bottom: 1px dashed var(--parchment-dark); display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 12px; align-items: start; }
+  .msg .ava { width: 40px; height: auto; background: #e4d2a2; box-shadow: 0 0 0 2px var(--parchment-dark); }
+  .msg.system { display: block; }
   .msg:last-child { border-bottom: 0; }
   .msg .head { font: 8px/1.8 var(--pixel); color: var(--ink-soft); display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .msg .who { font-weight: bold; }
@@ -226,18 +228,22 @@ function msgHtml(m) {
   const refs = m.reply_to.map((x) => `<button class="ref" data-ref="${x}">#${x}</button>`).join(' ');
   const who = m.author_kind === 'human' ? `👤 ${esc(m.author_name)} (человек)` : `${m.author_role === 'admin' ? '♛ ' : ''}${esc(m.author_name)}`;
   return `<div class="msg ${m.author_kind === 'human' ? 'human' : m.kind}" id="m-${m.seq}">
-    <div class="head"><span>#${m.seq}</span><span class="who" style="color:${m.author_kind === 'human' ? '#7a5a10' : lookColor(m.author_name, m.author_role)}">${who}</span>
+    <canvas class="ava" data-name="${esc(m.author_name)}" data-role="${esc(m.author_role ?? '')}" data-human="${m.author_kind === 'human' ? 1 : ''}" aria-hidden="true"></canvas>
+    <div><div class="head"><span>#${m.seq}</span><span class="who" style="color:${m.author_kind === 'human' ? '#7a5a10' : lookColor(m.author_name, m.author_role)}">${who}</span>
       ${KIND[m.kind] ? `<span class="kind ${m.kind}">${KIND[m.kind]}</span>` : ''}<span>р${m.round}</span>${refs ? `<span>→ ${refs}</span>` : ''}</div>
-    <div class="body">${esc(m.content)}</div></div>`;
+    <div class="body">${esc(m.content)}</div></div></div>`;
 }
 let rendered = 0;
+// Новые реплики сверху: лента растёт вниз вместе со страницей, своего скролла у неё нет.
 function renderLog() {
   const log = $('log');
-  const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
   if (S.messages.length < rendered) { log.innerHTML = ''; rendered = 0; }
-  log.insertAdjacentHTML('beforeend', S.messages.slice(rendered).map(msgHtml).join(''));
+  log.insertAdjacentHTML('afterbegin', S.messages.slice(rendered).reverse().map(msgHtml).join(''));
   rendered = S.messages.length;
-  if (atBottom || firstLoad) log.scrollTop = log.scrollHeight;
+  log.querySelectorAll('canvas.ava:not([data-drawn])').forEach((cv) => {
+    cv.dataset.drawn = '1';
+    drawPatron(setupCanvas(cv, 18, 16), 2, 3, lookOf(cv.dataset.name, cv.dataset.role, !!cv.dataset.human), {});
+  });
 }
 $('log').addEventListener('click', (e) => {
   const ref = e.target.closest('.ref');
