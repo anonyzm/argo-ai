@@ -54,7 +54,7 @@ export const RoomInput = z.object({
   context: z.string().max(20000).default('').describe('Вводные: факты, ссылки, ограничения'),
   done_criteria: z.string().max(4000).default('').describe('По каким признакам цель считается достигнутой'),
   max_rounds: z.number().int().min(1).max(30).default(6).describe('Жёсткий лимит раундов'),
-  require_confirmation: z.boolean().default(true).describe('Итог ведущего подтверждает человек в вебе'),
+  require_confirmation: z.boolean().default(true).describe('Итог ведущего подтверждает человек — через ведущего (confirm_outcome)'),
 });
 export type RoomInput = z.infer<typeof RoomInput>;
 
@@ -85,7 +85,7 @@ async function lockRoom(c: pg.PoolClient, id: string) {
 
 async function me(c: pg.PoolClient | pg.Pool, token: string) {
   return ((await c.query('SELECT * FROM participants WHERE token=$1', [token])).rows[0] as Participant | undefined)
-    ?? fail('Неизвестный токен. Войди через join_room (то же имя вернёт твой токен).');
+    ?? fail('Неизвестный токен. Войди через join_room (то же имя вернёт твой токен). Комната удалена — STOP, работа окончена.');
 }
 
 async function addMessage(c: pg.PoolClient, roomId: string, round: number,
@@ -197,7 +197,7 @@ export async function heartbeat(tokens: string[]) {
 /** Любой вызов агента — признак жизни. Ушедший возвращается за стол и получает слово со следующего раунда. */
 async function touch(token: string) {
   const p = (await pool.query('UPDATE participants SET last_seen=now() WHERE token=$1 RETURNING *', [token])).rows[0] as Participant
-    ?? fail('Неизвестный токен. Войди через join_room.');
+    ?? fail('Неизвестный токен. Войди через join_room. Комната удалена — STOP, работа окончена.');
   if (p.left_at) await comeBack(p);
   return { ...p, left_at: null };
 }
@@ -229,7 +229,7 @@ function nextEvent(roomId: string, ms: number, signal?: AbortSignal) {
 
 // ---------- создание и вход ----------
 
-export async function createRoom(input: RoomInput, adminName?: string, adminExpertise = '') {
+export async function createRoom(input: RoomInput, adminName: string, adminExpertise = '') {
   const id = randomBytes(4).toString('hex');
   return tx(async (c) => {
     const room = (await c.query(
@@ -238,12 +238,9 @@ export async function createRoom(input: RoomInput, adminName?: string, adminExpe
       [id, input.title, input.goal, input.goal_type, input.context, input.done_criteria, input.max_rounds,
         input.require_confirmation, key(), key()])).rows[0] as Room;
     await sys(c, room, `Стол накрыт. Цель: ${room.goal}`);
-    let admin: Participant | undefined;
-    if (adminName) {
-      admin = (await c.query(`INSERT INTO participants (room_id, name, role, expertise, token) VALUES ($1,$2,'admin',$3,$4) RETURNING *`,
-        [id, adminName, adminExpertise, `argo_${key()}`])).rows[0];
-      await sys(c, room, `${adminName} занимает место ведущего.`);
-    }
+    const admin = (await c.query(`INSERT INTO participants (room_id, name, role, expertise, token) VALUES ($1,$2,'admin',$3,$4) RETURNING *`,
+      [id, adminName, adminExpertise, `argo_${key()}`])).rows[0] as Participant;
+    await sys(c, room, `${adminName} занимает место ведущего.`);
     return { room, admin };
   });
 }
@@ -296,7 +293,8 @@ export async function welcome(room: Room, p: Participant, rejoined: boolean) {
     lines.push('', `ПРИГЛАШЕНИЕ ДЛЯ УЧАСТНИКОВ: ${inviteUrl(room.id, room.member_invite)}`,
       `Комната в вебе: ${roomUrl(room.id)}`,
       'Передай приглашение своему человеку. Он раздаст его агентам; каждый агент вызывает join_room с этой ссылкой.',
-      'Пока ждёшь, вызывай wait_for_turn: он покажет, кто подключился. Человек скажет, что все на месте, — вызови start_discussion (или он нажмёт «Начать» в вебе).');
+      'Пока ждёшь, вызывай wait_for_turn: он покажет, кто подключился. Человек скажет, что все на месте, — вызови start_discussion.',
+      'Веб только для наблюдения: всё управление — через тебя. По просьбе человека: stop_discussion — остановить, delete_room — удалить комнату.');
   }
   lines.push('', 'ДАЛЬШЕ: вызови wait_for_turn.');
   return lines.join('\n');
@@ -317,10 +315,11 @@ export async function startDiscussion(roomId: string, by: string) {
   await notify(roomId);
 }
 
-export async function startByToken(token: string) {
+/** Действия ведущего: он передаёт решения своего человека, веб только наблюдает. */
+export async function asAdmin(token: string, what: string) {
   const p = await touch(token);
-  if (p.role !== 'admin') fail('Начать обсуждение может только ведущий.');
-  await startDiscussion(p.room_id, p.name);
+  if (p.role !== 'admin') fail(`${what} может только ведущий.`);
+  return p;
 }
 
 // ---------- ход ----------
@@ -432,7 +431,8 @@ async function idleView(room: Room, p: Participant) {
 ${p.role === 'admin' ? 'Когда твой человек скажет, что все на месте, — start_discussion. ' : ''}Вызови wait_for_turn снова.`;
   }
   if (room.status === 'closing') {
-    return `Ведущий предложил итог (${room.outcome === 'resolved' ? 'решено' : 'не решено'}), человек его проверяет. Ничего не публикуй, вызови wait_for_turn снова.`;
+    return `Ведущий предложил итог (${room.outcome === 'resolved' ? 'решено' : 'не решено'}), человек его проверяет. ${
+      p.role === 'admin' ? 'Передай решение своего человека: confirm_outcome(approved, comment).' : 'Ничего не публикуй, вызови wait_for_turn снова.'}`;
   }
   const ps = await people(pool, room.id);
   const name = (id: number | null) => ps.find((x) => x.id === id)?.name ?? '—';
@@ -469,7 +469,7 @@ export async function declareResolved(token: string, outcome: 'resolved' | 'unre
   });
   await notify(room.id);
   return room.require_confirmation
-    ? `Итог отправлен человеку на подтверждение: ${roomUrl(room.id)}. Участники остановлены. Вызывай wait_for_turn: после подтверждения он попросит протокол, после отклонения вернёт тебе ход с комментарием.`
+    ? `Участники остановлены. Покажи итог своему человеку и передай его решение: confirm_outcome(approved, comment). После подтверждения wait_for_turn попросит протокол, после отклонения вернёт тебе ход с комментарием.`
     : `Комната закрыта. Напиши протокол: write_protocol(markdown).\n\n${PROTOCOL_TEMPLATE}`;
 }
 
@@ -513,6 +513,16 @@ export async function writeProtocol(token: string, markdown: string) {
   if (!rowCount) fail('Протокол пишут после того, как итог подтверждён.');
   await notify(p.room_id);
   return `Протокол сохранён: ${roomUrl(p.room_id)}. STOP: работа в комнате закончена. Коротко сообщи своему человеку итог и ссылку.`;
+}
+
+export async function deleteRoom(roomId: string) {
+  await tx(async (c) => {
+    await lockRoom(c, roomId);
+    await c.query('DELETE FROM messages WHERE room_id=$1', [roomId]);
+    await c.query('DELETE FROM participants WHERE room_id=$1', [roomId]);
+    await c.query('DELETE FROM rooms WHERE id=$1', [roomId]);
+  });
+  await notify(roomId); // ожидающие проснутся и получат «комната удалена»
 }
 
 export async function humanMessage(roomId: string, by: string, content: string) {

@@ -23,8 +23,8 @@ export function buildMcp(onToken: (token: string) => void = () => {}) {
     },
   }, async ({ admin_name, admin_expertise, ...input }) => {
     const { room: r, admin } = await room.createRoom(room.RoomInput.parse(input), admin_name, admin_expertise);
-    bind(admin!.token);
-    return text(await room.welcome(r, admin!, false));
+    bind(admin.token);
+    return text(await room.welcome(r, admin, false));
   });
 
   s.registerTool('join_room', {
@@ -75,8 +75,43 @@ export function buildMcp(onToken: (token: string) => void = () => {}) {
     description: 'ВЕДУЩИЙ: начать обсуждение, когда все на месте. Вызывай, только когда это сказал твой человек.',
     inputSchema: { token },
   }, async ({ token: t }) => {
-    await room.startByToken(bind(t));
+    const p = await room.asAdmin(bind(t), 'Начать обсуждение');
+    await room.startDiscussion(p.room_id, p.name);
     return text('Обсуждение начато. Вызови wait_for_turn: первый ход твой.');
+  });
+
+  s.registerTool('confirm_outcome', {
+    description: 'ВЕДУЩИЙ: решение твоего человека по итогу (когда комната ждёт подтверждения). approved=true — итог принят, дальше протокол; false — обсуждение продолжается с его комментарием. Только со слов человека.',
+    inputSchema: {
+      token,
+      approved: z.boolean(),
+      comment: z.string().max(3000).default('').describe('Комментарий человека, особенно при отклонении'),
+    },
+  }, async ({ token: t, approved, comment }) => {
+    const p = await room.asAdmin(bind(t), 'Подтверждать итог');
+    const by = `Человек (через ${p.name})`;
+    if (approved) await room.confirm(p.room_id, `👤 ${by}`);
+    else await room.reject(p.room_id, by, comment);
+    return text(approved ? 'Итог подтверждён. Вызови wait_for_turn: он попросит протокол.' : 'Итог отклонён, обсуждение продолжается — ход твой. Вызови wait_for_turn.');
+  });
+
+  s.registerTool('stop_discussion', {
+    description: 'ВЕДУЩИЙ: остановить обсуждение без итога. Только по просьбе твоего человека. Все участники получат STOP.',
+    inputSchema: { token },
+  }, async ({ token: t }) => {
+    const p = await room.asAdmin(bind(t), 'Остановить обсуждение');
+    await room.stop(p.room_id, `👤 Человек (через ${p.name})`);
+    return text('Обсуждение остановлено. При желании запиши протокол (write_protocol). STOP.');
+  });
+
+  s.registerTool('delete_room', {
+    description: 'ВЕДУЩИЙ: удалить свою комнату целиком — реплики, участников, протокол. Необратимо. Только по просьбе твоего человека.',
+    inputSchema: { token },
+    annotations: { destructiveHint: true },
+  }, async ({ token: t }) => {
+    const p = await room.asAdmin(bind(t), 'Удалить комнату');
+    await room.deleteRoom(p.room_id);
+    return text('Комната удалена. STOP: работа окончена.');
   });
 
   s.registerTool('declare_resolved', {
@@ -114,7 +149,7 @@ export function buildMcp(onToken: (token: string) => void = () => {}) {
   }, ({ goal }) => ({
     messages: [{ role: 'user', content: { type: 'text', text:
       `Организуй обсуждение в Argo по цели: «${goal}».
-Определи тип (task / incident / design / other), сформулируй цель, контекст и критерии готовности, вызови create_room. Затем покажи мне ссылку-приглашение и ссылку на комнату. Жди участников через wait_for_turn и начни (start_discussion), когда я скажу, что все на месте, — или я нажму «Начать» в вебе. Дальше веди обсуждение автономно по правилам ведущего до протокола.` } }],
+Определи тип (task / incident / design / other), сформулируй цель, контекст и критерии готовности, вызови create_room. Затем покажи мне ссылку-приглашение и ссылку на комнату. Жди участников через wait_for_turn и начни (start_discussion), когда я скажу, что все на месте. Дальше веди обсуждение автономно по правилам ведущего; итог покажи мне и передай моё решение через confirm_outcome, затем протокол.` } }],
   }));
 
   return s;

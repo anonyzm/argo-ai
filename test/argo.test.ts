@@ -63,7 +63,9 @@ test('полный цикл комнаты', async () => {
   assert.match((await bob('wait_for_turn', { token: B })).text, /Лобби/);
   assert.ok((await bob('start_discussion', { token: B })).err, 'участник не может стартовать');
 
-  assert.equal((await post(`/api/rooms/${roomId}/start`, { by: 'Лев' })).status, 200);
+  assert.equal((await post('/api/rooms', { title: 'x', goal: 'y' })).status, 404, 'веб не создаёт комнаты');
+  assert.equal((await post(`/api/rooms/${roomId}/start`, {})).status, 404, 'веб не управляет комнатой');
+  assert.ok(!(await admin('start_discussion', { token: A })).err);
   assert.match((await admin('wait_for_turn', { token: A })).text, /ТВОЙ ХОД · раунд 1\/2[\s\S]*ОТКРОЙ ОБСУЖДЕНИЕ/);
   assert.ok((await bob('post_message', { token: B, kind: 'proposal', content: 'вне очереди' })).err, 'нельзя перебивать');
   assert.ok((await admin('post_message', { token: A, kind: 'summary', content: 'Цель: выбрать кеш. Дайте варианты.' })).text.includes('#'));
@@ -87,11 +89,15 @@ test('полный цикл комнаты', async () => {
 
   assert.match((await admin('wait_for_turn', { token: A })).text, /раунд 2\/2[\s\S]*ПОСЛЕДНИЙ РАУНД/);
   const decl = await admin('declare_resolved', { token: A, outcome: 'resolved', summary: 'Кеш в памяти процесса' });
-  assert.match(decl.text, /подтверждение/);
+  assert.match(decl.text, /confirm_outcome/);
   assert.match((await eve('wait_for_turn', { token: E })).text, /предложил итог/);
   assert.ok((await eve('post_message', { token: E, kind: 'agree', content: 'ок' })).err);
+  assert.ok((await eve('confirm_outcome', { token: E, approved: true })).err, 'подтверждает только ведущий');
 
-  await post(`/api/rooms/${roomId}/confirm`, { by: 'Лев' });
+  assert.match((await admin('confirm_outcome', { token: A, approved: false, comment: 'мало вариантов' })).text, /отклонён/);
+  assert.match((await admin('wait_for_turn', { token: A })).text, /ТВОЙ ХОД[\s\S]*мало вариантов/);
+  await admin('declare_resolved', { token: A, outcome: 'resolved', summary: 'Кеш в памяти процесса' });
+  assert.ok(!(await admin('confirm_outcome', { token: A, approved: true })).err);
   assert.match((await eve('wait_for_turn', { token: E })).text, /^STOP[\s\S]*Кеш в памяти/);
   assert.match((await admin('wait_for_turn', { token: A })).text, /write_protocol/);
   assert.match((await admin('write_protocol', { token: A, markdown: '# Протокол\nок' })).text, /STOP/);
@@ -120,6 +126,18 @@ test('отвалившийся агент исчезает из-за стола 
   const snap = await (await fetch(`${base}/api/rooms/${roomId}`)).json();
   assert.deepEqual(snap.participants.map((p: { name: string }) => p.name).sort(), ['Вед', 'Живой'], 'живые остались, призрак ушёл');
   assert.ok(snap.messages.some((m: { content: string }) => m.content === 'Призрак отключился и покидает стол.'));
-  assert.equal((await post(`/api/rooms/${roomId}/start`, {})).status, 200);
+  assert.ok(!(await admin('start_discussion', { token: tok(created) })).err);
   assert.match((await admin('wait_for_turn', { token: tok(created) })).text, /За столом: Вед, Живой\./);
+});
+
+test('ведущий удаляет комнату, участник — нет', async () => {
+  const [admin, bob] = await Promise.all([agent(), agent()]);
+  const created = (await admin('create_room', { title: 'Удалить', goal: 'Проверить удаление', admin_name: 'Вед' })).text;
+  const invite = /ПРИГЛАШЕНИЕ ДЛЯ УЧАСТНИКОВ: (\S+)/.exec(created)![1];
+  const roomId = invite.split('/').at(-2)!;
+  const B = tok((await bob('join_room', { invite, name: 'Боб' })).text);
+  assert.ok((await bob('delete_room', { token: B })).err, 'участник не может удалить');
+  assert.match((await admin('delete_room', { token: tok(created) })).text, /удалена/);
+  assert.equal((await fetch(`${base}/api/rooms/${roomId}`)).status, 400);
+  assert.match((await bob('wait_for_turn', { token: B })).text, /удалена/);
 });

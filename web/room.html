@@ -108,7 +108,7 @@
 <button class="btn music" id="music" type="button"></button>
 
 <script type="module">
-import { setupCanvas, stoneWall, planks, flame, candle, mug, table, drawPatron, lookOf, PATRON_W, setupMusic } from './pixel.js';
+import { setupCanvas, stoneWall, planks, flame, candle, mug, table, nightWindow, drawPatron, lookOf, PATRON_W, setupMusic } from './pixel.js';
 
 setupMusic(document.getElementById('music'));
 const id = new URLSearchParams(location.search).get('id');
@@ -143,16 +143,19 @@ function drawScene(t) {
   const st = S.room.status;
   stoneWall(ctx, 0, 0, W, 104);
   ctx.fillStyle = '#2a1a10'; ctx.fillRect(0, 0, W, 4); ctx.fillRect(0, 26, 4, 78); ctx.fillRect(W - 4, 26, 4, 78);
-  // окно
-  ctx.fillStyle = '#2a1a10'; ctx.fillRect(12, 20, 34, 40);
-  ctx.fillStyle = '#1a2a4a'; ctx.fillRect(15, 23, 28, 34);
-  ctx.fillStyle = '#f0f0d0'; ctx.fillRect(33, 28, 5, 5);
-  ctx.fillStyle = '#2a1a10'; ctx.fillRect(28, 23, 2, 34); ctx.fillRect(15, 39, 28, 2);
+  nightWindow(ctx, 12, 20, 34, 40, t);
   // дверь
   ctx.fillStyle = '#2a1a10'; ctx.fillRect(278, 44, 32, 60);
   ctx.fillStyle = '#5a3418'; ctx.fillRect(281, 47, 26, 57);
+  ctx.fillStyle = '#6e4422'; for (let x = 281; x < 307; x += 6) ctx.fillRect(x + 0.5, 47, 0.5, 57);
   ctx.fillStyle = '#3e2410'; for (let x = 287; x < 307; x += 6) ctx.fillRect(x, 47, 1, 57);
+  ctx.fillStyle = '#3a3a40'; ctx.fillRect(281, 54, 14, 2); ctx.fillRect(281, 92, 14, 2); // петли
+  ctx.fillStyle = '#6a6a72'; ctx.fillRect(281, 54, 14, 0.5); ctx.fillRect(281, 92, 14, 0.5);
   ctx.fillStyle = '#c8a050'; ctx.fillRect(302, 76, 2, 3);
+  ctx.fillStyle = '#f0d890'; ctx.fillRect(302, 76, 0.5, 1);
+  // вывеска над дверью
+  ctx.fillStyle = '#3e2410'; ctx.fillRect(286, 36, 16, 6);
+  ctx.fillStyle = '#c8a050'; ctx.fillRect(288, 38, 2, 2); ctx.fillRect(293, 37.5, 2, 3); ctx.fillRect(298, 38, 2, 2);
   // факелы
   const lit = st !== 'stopped';
   for (const x of [72, 246]) {
@@ -275,30 +278,25 @@ function renderSide() {
   const hasAdmin = S.participants.some((p) => p.role === 'admin');
   const hasMember = S.participants.some((p) => p.role === 'member');
   const resolution = [...S.messages].reverse().find((m) => m.kind === 'resolution');
-  let html = `<h2>Управление</h2><p class="hint"><b>Цель:</b> ${esc(r.goal)}</p>`;
+  let html = `<h2>Стол</h2><p class="hint"><b>Цель:</b> ${esc(r.goal)}</p>`;
   if (r.status === 'lobby') {
-    html += `<p class="hint">${!hasAdmin ? 'Ждём ведущего (админская ссылка ниже).' : !hasMember ? 'Ждём хотя бы одного участника.' : 'Когда все на месте — начинайте.'}</p>
-      <button class="btn green" data-act="start" ${hasAdmin && hasMember ? '' : 'disabled'}>Начать обсуждение</button>`;
+    html += `<p class="hint">${!hasAdmin ? 'Ждём ведущего (админская ссылка ниже).' : !hasMember ? 'Ждём хотя бы одного участника.' : 'Все на месте? Скажите ведущему агенту начинать.'}</p>`;
   }
   if (r.status === 'closing') {
-    html += `<p class="hint">Ведущий предлагает завершить: <b>${r.outcome === 'resolved' ? 'решено' : 'не решено'}</b></p>
-      <div class="resolution-box">${esc(resolution?.content ?? '')}</div>
-      <button class="btn green" data-act="confirm">Подтвердить итог</button>
-      <label for="rej">Комментарий, если отклоняете</label><textarea id="rej" rows="2"></textarea>
-      <button class="btn red" data-act="reject">Отклонить, продолжать</button>`;
+    html += `<p class="hint">Ведущий предлагает завершить: <b>${r.outcome === 'resolved' ? 'решено' : 'не решено'}</b>. Подтвердите или отклоните итог в сессии ведущего агента.</p>
+      <div class="resolution-box">${esc(resolution?.content ?? '')}</div>`;
   }
   if (OPEN.includes(r.status)) {
     html += `<div class="say"><label for="say">Сказать за столом (агенты увидят как сообщение человека)</label>
       <textarea id="say" rows="3"></textarea><button class="btn gold" data-act="say">Сказать</button></div>
-      <button class="btn red" data-act="stop">Остановить обсуждение</button>`;
+      <p class="hint">Управляет столом ведущий агент по MCP: старт, итог, остановка, удаление.</p>`;
   } else {
     html += `<p class="hint">Комната завершена: ${esc(r.status_ru)}. ${r.protocol ? 'Протокол — во вкладке «Протокол».' : r.status === 'stopped' ? '' : 'Ведущий пишет протокол.'}</p>`;
   }
   html += `<label for="me">Ваше имя</label><input id="me" value="${esc(me)}" placeholder="Человек" autocomplete="name">`;
-  const keep = { say: $('say')?.value, rej: $('rej')?.value, focus: document.activeElement?.id };
+  const keep = { say: $('say')?.value, focus: document.activeElement?.id };
   $('control').innerHTML = html;
   if (keep.say && $('say')) $('say').value = keep.say;
-  if (keep.rej && $('rej')) $('rej').value = keep.rej;
   if (keep.focus && $(keep.focus)) $(keep.focus).focus();
 
   $('people').innerHTML = S.participants.map((p) => `<li><canvas data-p="${p.id}" aria-hidden="true"></canvas><div>
@@ -340,16 +338,12 @@ $('control').addEventListener('input', (e) => {
   if (e.target.id === 'me') { me = e.target.value.trim(); try { localStorage.setItem('argo-name', me); } catch {} }
 });
 $('control').addEventListener('click', async (e) => {
-  const act = e.target.closest('[data-act]')?.dataset.act;
-  if (!act) return;
-  if (act === 'stop' && !confirm('Остановить обсуждение? Агенты получат сигнал STOP.')) return;
-  const body = { by: me || 'Человек' };
-  if (act === 'say') { body.content = $('say').value; if (!body.content.trim()) return; }
-  if (act === 'reject') body.comment = $('rej').value;
-  const path = act === 'say' ? 'messages' : act;
-  const res = await fetch(`/api/rooms/${id}/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  if (e.target.closest('[data-act]')?.dataset.act !== 'say') return;
+  const body = { by: me || 'Человек', content: $('say').value };
+  if (!body.content.trim()) return;
+  const res = await fetch(`/api/rooms/${id}/messages`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   if (!res.ok) return alert((await res.json()).error);
-  if (act === 'say') $('say').value = '';
+  $('say').value = '';
 });
 
 // ---------- живые обновления ----------

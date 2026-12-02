@@ -59,11 +59,8 @@ const pingAll = () => sessions.forEach(ping);
 
 const by = (b: { by?: unknown }) => String(b?.by ?? '').trim().slice(0, 40) || 'Человек';
 
+// Веб только наблюдает и пишет от человека; комнатами управляют агенты по MCP.
 app.get('/api/rooms', async (_req, res) => { res.json(await room.listRooms()); });
-app.post('/api/rooms', async (req, res) => {
-  const { room: r } = await room.createRoom(room.RoomInput.parse(req.body));
-  res.json({ id: r.id });
-});
 app.get('/api/rooms/:id', async (req, res) => { res.json(await room.snapshot(req.params.id)); });
 
 app.get('/api/rooms/:id/events', async (req, res) => {
@@ -74,7 +71,9 @@ app.get('/api/rooms/:id/events', async (req, res) => {
   const push = () => {
     clearTimeout(timer);
     timer = setTimeout(async () => {
-      try { res.write(`data: ${JSON.stringify(await room.snapshot(id))}\n\n`); } catch (e) { console.error(e); }
+      try { res.write(`data: ${JSON.stringify(await room.snapshot(id))}\n\n`); } catch (e) {
+        if (e instanceof room.ArgoError) res.end(); else console.error(e); // комнату удалили — браузер узнает при переподключении
+      }
     }, 150);
   };
   const ping = setInterval(() => res.write(': ping\n\n'), 25000);
@@ -83,15 +82,10 @@ app.get('/api/rooms/:id/events', async (req, res) => {
   req.on('close', () => { bus.off(id, push); clearInterval(ping); clearTimeout(timer); });
 });
 
-const action = (fn: (id: string, body: any) => Promise<unknown>) => async (req: express.Request, res: express.Response) => {
-  await fn(String(req.params.id), req.body ?? {});
+app.post('/api/rooms/:id/messages', async (req, res) => {
+  await room.humanMessage(req.params.id, by(req.body), String(req.body?.content ?? ''));
   res.json({ ok: true });
-};
-app.post('/api/rooms/:id/start', action((id, b) => room.startDiscussion(id, `👤 ${by(b)}`)));
-app.post('/api/rooms/:id/stop', action((id, b) => room.stop(id, `👤 ${by(b)}`)));
-app.post('/api/rooms/:id/confirm', action((id, b) => room.confirm(id, `👤 ${by(b)}`)));
-app.post('/api/rooms/:id/reject', action((id, b) => room.reject(id, by(b), String(b.comment ?? ''))));
-app.post('/api/rooms/:id/messages', action((id, b) => room.humanMessage(id, by(b), String(b.content ?? ''))));
+});
 
 app.get('/join/:id/:key', (req, res) => res.redirect(`/room.html?id=${encodeURIComponent(req.params.id)}`));
 app.get('/vendor/marked.js', (_req, res) => res.sendFile(new URL('../node_modules/marked/lib/marked.umd.js', import.meta.url).pathname));

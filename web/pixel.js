@@ -1,4 +1,5 @@
 // Пиксель-арт таверны и фоновая музыка. Без ассетов: всё рисуется и синтезируется в браузере.
+import { BROWS, EYES, NOSES, MOUTHS, MARKS, FACIAL_HAIR, HAIRSTYLES } from './faces.js';
 
 // ---------- персонажи ----------
 
@@ -8,29 +9,81 @@ const CLOTHES = [['#2f6b8a', '#1f4a60'], ['#8a2f2f', '#5a1d1d'], ['#3f6b2f', '#2
   ['#8a6b2f', '#60481d'], ['#2f3f7a', '#1d284f'], ['#7a5a3a', '#503820'], ['#4a7a72', '#2f504a']];
 const HATS = ['#5a3418', '#2f2f3a', '#7a2f2f', '#3f5a2f', '#5a4a7a'];
 
+const IRISES = ['#3a6ad0', '#3f8a4a', '#6a4220', '#7a7a8a', '#9a6a20'];
+
+// Спрайт 28×28 клеток; при px=1 клетка — полпикселя холста (холсты рисуются с двойной плотностью).
+// Здесь голова без черт лица и волос: их кладут слоями из faces.js.
+// O контур · S/s/a кожа (тон/тень/блик) · C/c/D одежда (тон/блик/тень) · B отделка
 const BODY = [
-  '....HHHHHH....',
-  '...HHHHHHHH...',
-  '..HHHHHHHHHH..',
-  '..HSSSSSSSSH..',
-  '..HSESSSSESH..',
-  '..HSSSSSSSSH..',
-  '...SSSMMSSS...',
-  '....SSSSSS....',
-  '..DCCCCCCCCD..',
-  '.DCCCCBBCCCCD.',
-  '.CCCCCBBCCCCC.',
-  'SCCCCCBBCCCCCS',
-  'SCCCCCBBCCCCCS',
-  '.CCCCCBBCCCCC.',
+  '..........OOOOOOOO..........',
+  '........OOSSSSSSSSOO........',
+  '.......OSSSSSSSSaaSSO.......',
+  '......OSSSSSSSSSSSaSSO......',
+  '......OSSSSSSSSSSSSSSO......',
+  '......OSSSSSSSSSSSSSSO......',
+  '.....OOSSSSSSSSSSSSSSOO.....',
+  '....OSsSSSSSSSSSSSSSSsSO....',
+  '....OSsSSSSSSSSSSSSSSsSO....',
+  '.....OOSSSSSSSSSSSSSSOO.....',
+  '......OsSSSSSSSSSSSSsO......',
+  '......OsSSSSSSSSSSSSsO......',
+  '.......OsSSSSSSSSSSsO.......',
+  '........OOsSSSSSSsOO........',
+  '..........OsSSSSsO..........',
+  '.......ODDDsSSSSsDDDO.......',
+  '....OODCCCCCsSSsCCCCCDOO....',
+  '...ODCCCCCCCBssBCCCCCCCDO...',
+  '..ODCCcCCCCCBBBBCCCCCcCCDO..',
+  '..ODCcCCCCCCBBBBCCCCCCcCDO..',
+  '.ODCCcCCCCCCBBBBCCCCCCcCCDO.',
+  '.ODCCcCCCCCCBBBBCCCCCCcCCDO.',
+  'SSODCcCCCCCCBBBBCCCCCCcCDOSS',
+  'SSODCcCCCCCCBBBBCCCCCCcCDOSS',
+  'ssODCcCCCCCCBBBBCCCCCCcCDOss',
+  '.ODDCcCCCCCCBBBBCCCCCCcCDDO.',
+  '.ODDDCCCCCCCBBBBCCCCCCCDDDO.',
+  '.ODDDDDDDDDDBBBBDDDDDDDDDDO.',
 ];
-// Наложения: [первая строка, строки]. «.» не рисуем.
+// Наложения: [первая строка, строки]. «.» не рисуем. K/k шляпа, G/g золото, R рубин, U сапфир, Y/f перо.
 const OVERLAYS = {
-  crown: [-3, ['....G.GG.G....', '....GGGGGG....', '...GGRGGRGG...']],
-  hood: [0, ['...KKKKKKKK...', '..KKKKKKKKKK..', '.KKKKKKKKKKKK.', '.KK........KK.', '.KK........KK.', '.KK........KK.', '..K........K..']],
-  cap: [-2, ['....KKKKKK....', '...KKKKKKKK...', '..KKKKKKKKKKK.']],
-  feather: [-3, ['..........F...', '....KKKKKF....', '...KKKKKKF....', '.KKKKKKKKKKKK.']],
-  beard: [6, ['...HH....HH...', '...HHHHHHHH...', '....HHHHHH....']],
+  crown: [-6, [
+    '........G....GG....G........',
+    '........GG..GGGG..GG........',
+    '........GGgGGGGGGgGG........',
+    '........GGGGGGGGGGGG........',
+    '........GgRgGUUGgRgG........',
+    '........gGGGGGGGGGGg........']],
+  hood: [0, [
+    '........OOOOOOOOOOOO........',
+    '......OOKKKKKKKKKKKKOO......',
+    '.....OKKKKKKKKKKKKKKkKO.....',
+    '....OKKKKKKKKKKKKKKKKkKO....',
+    '....OKKKKKKKKKKKKKKKKkKO....',
+    '...OKKKk............kKKKO...',
+    '...OKKKk............kKKKO...',
+    '...OKKKk............kKKKO...',
+    '...OKKKk............kKKKO...',
+    '...OKKKk............kKKKO...',
+    '...OKKKk............kKKKO...',
+    '...OKKKKk..........kKKKKO...',
+    '....OKKKKKk......kKKKKKO....',
+    '....OKKKKKKk....kKKKKKKO....']],
+  cap: [-4, [
+    '..........OOOOOOOO..........',
+    '........OOKKKKKKKKOO........',
+    '.......OKKKKKKKKKKkKO.......',
+    '......OKKKKKKKKKKKKkKO......',
+    '......OkkkkkkkkkkkkkkO......',
+    '....OOKKKKKKKKKKKKKKKKKKO...']],
+  feather: [-6, [
+    '....................YY......',
+    '...................YfY......',
+    '..........OOOOOOOOYfY.......',
+    '........OOKKKKKKKYfYO.......',
+    '.......OKKKKKKKKKYfKKO......',
+    '......OKKKKKKKKKKKKkKO......',
+    '...OOkkkkkkkkkkkkkkkkkkOO...',
+    '....OOOOOOOOOOOOOOOOOOOO....']],
 };
 
 function hash(s) {
@@ -43,11 +96,17 @@ function hash(s) {
 export function lookOf(name, role, human = false) {
   const h = hash(name);
   const pick = (arr, shift) => arr[(h >>> shift) % arr.length];
-  if (human) return { skin: pick(SKINS, 1), hair: '#3a3a3a', cloth: ['#6b6b6b', '#454545'], hat: 'hood', hatColor: '#4a4a52', beard: false, trim: '#8a7a5a' };
+  // черты лица — по отдельному хешу на каждую часть, чтобы сочетания не повторялись
+  const part = (arr, key, plain = 0) => { const k = hash(`${name}#${key}`) % (arr.length + plain); return arr[k < arr.length ? k : 0]; };
+  const face = {
+    skin: pick(SKINS, 1), iris: part(IRISES, 'iris'), brows: part(BROWS, 'brows'), eyes: part(EYES, 'eyes'), nose: part(NOSES, 'nose'),
+    mouth: part(MOUTHS, 'mouth'), marks: part(MARKS, 'marks', 6), facial: part(FACIAL_HAIR, 'facial', 5), hairstyle: part(HAIRSTYLES, 'hair'),
+  };
+  if (human) return { ...face, hair: '#3a3a3a', cloth: ['#6b6b6b', '#454545'], hat: 'hood', hatColor: '#4a4a52', trim: '#8a7a5a' };
   return {
-    skin: pick(SKINS, 1), hair: pick(HAIRS, 4), cloth: pick(CLOTHES, 8),
+    ...face, hair: pick(HAIRS, 4), cloth: pick(CLOTHES, 8),
     hat: role === 'admin' ? 'crown' : [null, 'hood', 'cap', 'feather', null][(h >>> 12) % 5],
-    hatColor: pick(HATS, 16), beard: (h >>> 20) % 3 === 0, trim: role === 'admin' ? '#e8c040' : '#c8a868',
+    hatColor: pick(HATS, 16), trim: role === 'admin' ? '#e8c040' : '#c8a868',
   };
 }
 
@@ -56,26 +115,32 @@ export function lookOf(name, role, human = false) {
  * pose: { mouth: открыт рот, hand: поднята рука, sleep: спит, px: размер пикселя }
  */
 export function drawPatron(ctx, x, y, look, pose = {}) {
-  const px = pose.px ?? 1;
+  const u = (pose.px ?? 1) / 2; // клетка спрайта
+  const sk = look.skin;
   const colors = {
-    H: look.hair, S: look.skin, E: pose.sleep ? shade(look.skin, -40) : '#1a1010', M: pose.mouth ? '#3a1010' : shade(look.skin, -30),
-    C: look.cloth[0], D: look.cloth[1], B: look.trim, K: look.hatColor, G: '#f0c838', R: '#c02030', F: '#f0f0e0',
+    O: '#20140c', H: look.hair, h: shade(look.hair, -35), j: shade(look.hair, 45),
+    S: sk, s: shade(sk, -28), z: shade(sk, -55), a: shade(sk, 22), n: shade(sk, -85), q: shade(sk, -55),
+    E: pose.sleep ? shade(sk, -60) : '#1a1010', W: pose.sleep ? sk : '#ffffff', I: pose.sleep ? sk : look.iris,
+    m: shade(sk, -45), M: '#5a1414', T: '#f2eedc', l: '#a84040', r: '#d86a5a', x: '#a85050', v: '#6a4a8a', d: '#5a4a3a',
+    P: '#161616', F: '#2a2a30', L: 'rgba(190,224,240,0.45)', w: '#ffffff',
+    C: look.cloth[0], c: shade(look.cloth[0], 30), D: look.cloth[1], B: look.trim,
+    K: look.hatColor, k: shade(look.hatColor, -30), G: '#f0c838', g: '#b08a20', R: '#c02030', U: '#3a6ad0', Y: '#f0f0e0', f: '#b8b8a0',
   };
-  const paint = (rows, top) => rows.forEach((row, ry) => [...row].forEach((ch, rx) => {
-    if (ch === '.') return;
-    ctx.fillStyle = colors[ch];
-    ctx.fillRect(x + rx * px, y + (top + ry) * px, px, px);
-  }));
-  paint(BODY, 0);
-  if (look.beard) paint(OVERLAYS.beard[1], OVERLAYS.beard[0]);
-  if (pose.mouth && look.beard) { ctx.fillStyle = colors.M; ctx.fillRect(x + 6 * px, y + 6 * px, 2 * px, px); }
-  if (look.hat) paint(OVERLAYS[look.hat][1], OVERLAYS[look.hat][0]);
-  if (pose.hand) {
-    ctx.fillStyle = look.cloth[0];
-    ctx.fillRect(x + 14 * px, y + 3 * px, 2 * px, 8 * px);
-    ctx.fillStyle = look.skin;
-    ctx.fillRect(x + 14 * px, y + 0 * px, 2 * px, 3 * px);
-    ctx.fillRect(x + 13 * px, y + 1 * px, px, px);
+  const rect = (c, cx, cy, w, h) => { ctx.fillStyle = c; ctx.fillRect(x + cx * u, y + cy * u, w * u, h * u); };
+  const paint = ([top, rows], col = 0, from = -99) => rows.forEach((row, ry) => {
+    if (top + ry >= from) [...row].forEach((ch, rx) => { if (ch !== '.') rect(colors[ch], col + rx, top + ry, 1, 1); });
+  });
+  paint([0, BODY]);
+  for (const f of [look.marks, look.nose, pose.mouth ? look.mouth.o : look.mouth.c, look.brows, look.eyes]) paint(f, 8);
+  paint(look.facial);
+  paint(look.hairstyle, 0, look.hat === 'hood' ? 14 : look.hat ? 0 : -99); // под шляпой макушку не видно
+  if (look.hat) paint(OVERLAYS[look.hat]);
+  if (pose.hand) { // поднятая рука справа
+    rect(colors.O, 27, -1, 6, 23);
+    rect(look.skin, 28, 0, 4, 5); rect(colors.s, 31, 0, 1, 5);
+    rect(colors.O, 25, 1, 2, 4); rect(look.skin, 26, 2, 1, 2);
+    rect(look.trim, 28, 5, 4, 1);
+    rect(look.cloth[0], 28, 6, 4, 15); rect(look.cloth[1], 30, 6, 2, 15);
   }
 }
 export const PATRON_W = 14;
@@ -83,70 +148,149 @@ export const PATRON_W = 14;
 export function shade(hex, d) {
   const n = parseInt(hex.slice(1), 16);
   const c = (v) => Math.max(0, Math.min(255, v + d));
-  return `rgb(${c(n >> 16)},${c((n >> 8) & 255)},${c(n & 255)})`;
+  return `#${((c(n >> 16) << 16) | (c((n >> 8) & 255) << 8) | c(n & 255)).toString(16).padStart(6, '0')}`;
 }
 
 // ---------- обстановка ----------
+// Координаты в пикселях сцены; шаг 0.5 — это настоящий пиксель холста двойной плотности.
 
 export function stoneWall(ctx, x0, y0, w, h, base = '#3a3442') {
-  ctx.fillStyle = base;
+  ctx.save();
+  ctx.beginPath(); ctx.rect(x0, y0, w, h); ctx.clip();
+  ctx.fillStyle = shade(base, -16); // раствор
   ctx.fillRect(x0, y0, w, h);
   for (let y = 0; y < h; y += 8) {
     const off = (y / 8) % 2 ? 8 : 0;
     for (let x = -off; x < w; x += 16) {
-      ctx.fillStyle = shade(base, ((hash(`${x},${y}`) % 13) - 6));
-      ctx.fillRect(x0 + x + 1, y0 + y + 1, 14, 6);
+      const r = hash(`${x},${y}`);
+      const c = shade(base, (r % 13) - 6);
+      const bx = x0 + x + 0.5, by = y0 + y + 0.5;
+      ctx.fillStyle = c; ctx.fillRect(bx, by, 15, 7);
+      ctx.fillStyle = shade(c, 16); ctx.fillRect(bx, by, 15, 0.5); ctx.fillRect(bx, by, 0.5, 7);
+      ctx.fillStyle = shade(c, -14); ctx.fillRect(bx, by + 6.5, 15, 0.5); ctx.fillRect(bx + 14.5, by, 0.5, 7);
+      ctx.fillStyle = shade(c, 8); ctx.fillRect(bx + 2 + (r >>> 5) % 10, by + 1.5 + (r >>> 9) % 4, 0.5, 0.5);
+      if (r % 7 === 0) { // трещина
+        const cx = bx + 3 + (r >>> 8) % 8;
+        ctx.fillStyle = shade(c, -24); ctx.fillRect(cx, by + 1.5, 2, 0.5); ctx.fillRect(cx + 1.5, by + 2, 0.5, 2); ctx.fillRect(cx + 2, by + 4, 1, 0.5);
+      }
+      if (r % 11 === 0) { ctx.fillStyle = '#3e5a36'; ctx.fillRect(bx + (r >>> 4) % 10, by + 6, 3, 0.5); ctx.fillRect(bx + 1 + (r >>> 4) % 10, by + 5.5, 1, 0.5); } // мох
     }
   }
+  ctx.restore();
 }
 
 export function planks(ctx, x0, y0, w, h) {
   for (let y = 0; y < h; y += 6) {
     ctx.fillStyle = (y / 6) % 2 ? '#5a3a22' : '#62402a';
     ctx.fillRect(x0, y0 + y, w, 6);
-    ctx.fillStyle = '#3e2716';
-    ctx.fillRect(x0, y0 + y + 5, w, 1);
-    for (let x = (y * 7) % 40; x < w; x += 40) ctx.fillRect(x0 + x, y0 + y, 1, 5);
+    ctx.fillStyle = '#74503a'; ctx.fillRect(x0, y0 + y, w, 0.5); // кромка доски
+    ctx.fillStyle = '#4a2e1a';
+    for (let x = 0; x < w; x += 9) { // волокна
+      const r = hash(`${x}:${y}`);
+      ctx.fillRect(x0 + x + (r % 5), y0 + y + 1.5 + ((r >>> 3) % 3), 3 + ((r >>> 6) % 6), 0.5);
+    }
+    ctx.fillStyle = '#3e2716'; ctx.fillRect(x0, y0 + y + 5, w, 1);
+    for (let x = (y * 7) % 40; x < w; x += 40) {
+      ctx.fillStyle = '#3e2716'; ctx.fillRect(x0 + x, y0 + y, 1, 5);
+      ctx.fillStyle = '#9a9aa4'; ctx.fillRect(x0 + x + 1.5, y0 + y + 1, 0.5, 0.5); ctx.fillRect(x0 + x + 1.5, y0 + y + 3.5, 0.5, 0.5); // гвозди
+    }
   }
 }
 
 export function flame(ctx, x, y, t, size = 1) {
   const f = Math.sin(t / 90 + x) > 0 ? 1 : 0;
-  ctx.fillStyle = '#ff8a20';
-  ctx.fillRect(x - size, y - 3 * size - f, 2 * size + 1, 3 * size + f);
-  ctx.fillStyle = '#ffe070';
-  ctx.fillRect(x, y - 2 * size, size, 2 * size);
+  const sway = Math.sin(t / 60 + x * 3) > 0 ? 0.5 : -0.5; // кончик колышется
+  const h = 3 * size + f, w = 2 * size + 1, l = x - size;
+  const layer = (c, inset, top) => {
+    ctx.fillStyle = c;
+    ctx.fillRect(l + inset, y - h + top, w - 2 * inset, h - top);
+    ctx.fillRect(x + sway * (inset ? 0 : 1), y - h + top - 0.5, 1, 0.5); // язычок
+  };
+  layer('#c8401a', 0, 0.5);
+  layer('#ff8a20', 0.5, 1);
+  layer('#ffd050', size / 2 + 0.5, size + 0.5);
+  ctx.fillStyle = '#fff6d0'; ctx.fillRect(x, y - size, 1, size); // сердцевина
 }
 
 export function candle(ctx, x, y, t, lit = true) {
-  ctx.fillStyle = '#efe6c8';
-  ctx.fillRect(x, y - 5, 3, 5);
-  ctx.fillStyle = '#2a1a0a';
-  ctx.fillRect(x + 1, y - 6, 1, 1);
+  ctx.fillStyle = '#8a6a2a'; ctx.fillRect(x - 1, y - 1, 5, 1); // подсвечник
+  ctx.fillStyle = '#d8b060'; ctx.fillRect(x - 1, y - 1, 5, 0.5);
+  ctx.fillStyle = '#efe6c8'; ctx.fillRect(x, y - 5, 3, 4);
+  ctx.fillStyle = '#cfc2a0'; ctx.fillRect(x + 2, y - 5, 1, 4);
+  ctx.fillStyle = '#fffaf0'; ctx.fillRect(x + 0.5, y - 5, 0.5, 3);
+  ctx.fillStyle = '#efe6c8'; ctx.fillRect(x - 0.5, y - 5, 0.5, 1.5); ctx.fillRect(x + 3, y - 4.5, 0.5, 1); // потёки воска
+  ctx.fillStyle = '#2a1a0a'; ctx.fillRect(x + 1, y - 6, 1, 1);
   if (lit) {
     flame(ctx, x + 1, y - 6, t);
     ctx.fillStyle = 'rgba(255,200,90,0.10)';
-    ctx.beginPath(); ctx.arc(x + 1, y - 7, 14, 0, 7); ctx.fill();
+    ctx.beginPath(); ctx.arc(x + 1.5, y - 7, 14, 0, 7); ctx.fill();
   }
 }
 
 export function mug(ctx, x, y) {
   ctx.fillStyle = '#8a6a3a'; ctx.fillRect(x, y - 5, 4, 5);
-  ctx.fillStyle = '#f5efe0'; ctx.fillRect(x, y - 6, 4, 1);
-  ctx.fillStyle = '#6a4a22'; ctx.fillRect(x + 4, y - 4, 1, 3);
+  ctx.fillStyle = '#b08c50'; ctx.fillRect(x + 0.5, y - 5, 0.5, 5);
+  ctx.fillStyle = '#5a4020'; ctx.fillRect(x + 3.5, y - 5, 0.5, 5);
+  ctx.fillStyle = '#4a4a52'; ctx.fillRect(x, y - 4, 4, 0.5); ctx.fillRect(x, y - 1.5, 4, 0.5); // обручи
+  ctx.fillStyle = '#6a4a22'; ctx.fillRect(x + 4, y - 4.5, 1.5, 0.5); ctx.fillRect(x + 5, y - 4.5, 0.5, 3); ctx.fillRect(x + 4, y - 2, 1.5, 0.5);
+  ctx.fillStyle = '#f5efe0'; ctx.fillRect(x - 0.5, y - 6, 5, 1); ctx.fillRect(x + 0.5, y - 6.5, 2.5, 0.5); ctx.fillRect(x + 1, y - 5, 0.5, 1); // пена
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(x + 0.5, y - 6, 1, 0.5);
 }
 
 export function table(ctx, x, y, w, h) {
+  ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fillRect(x + 2, y + h + 12, w - 4, 1.5); // тень на полу
   ctx.fillStyle = '#8a5a30'; ctx.fillRect(x, y, w, h);
-  ctx.fillStyle = '#a06a3a'; ctx.fillRect(x, y, w, 1);
+  ctx.fillStyle = '#b8804a'; ctx.fillRect(x, y, w, 0.5);
+  ctx.fillStyle = '#a06a3a'; ctx.fillRect(x, y + 0.5, w, 0.5);
+  ctx.fillStyle = '#6e4624';
+  for (let k = 3; k < h; k += 3) ctx.fillRect(x, y + k, w, 0.5); // доски столешницы
+  ctx.fillStyle = '#76502c';
+  for (let k = 0; k < w; k += 7) { const r = hash(`t${k}`); ctx.fillRect(x + k + r % 4, y + 1.5 + ((r >>> 4) % (h - 2)), 3 + ((r >>> 8) % 5), 0.5); }
   ctx.fillStyle = '#5a3418'; ctx.fillRect(x, y + h, w, 5);
-  ctx.fillStyle = '#3e2410'; ctx.fillRect(x + 3, y + h + 5, 3, 8); ctx.fillRect(x + w - 6, y + h + 5, 3, 8);
+  ctx.fillStyle = '#6a4020'; ctx.fillRect(x, y + h, w, 0.5);
+  ctx.fillStyle = '#44260f'; ctx.fillRect(x, y + h + 4, w, 1);
+  for (const lx of [x + 3, x + w - 6]) {
+    ctx.fillStyle = '#3e2410'; ctx.fillRect(lx, y + h + 5, 3, 8);
+    ctx.fillStyle = '#5a3418'; ctx.fillRect(lx, y + h + 5, 0.5, 8);
+  }
 }
 
+/** Ночное окно со звёздами и луной. */
+export function nightWindow(ctx, x, y, w, h, t) {
+  ctx.fillStyle = '#2a1a10'; ctx.fillRect(x, y, w, h);
+  ctx.fillStyle = '#16223e'; ctx.fillRect(x + 3, y + 3, w - 6, h - 6);
+  ctx.fillStyle = '#1e2e52'; ctx.fillRect(x + 3, y + h - 10, w - 6, 7);
+  for (let k = 0; k < 7; k++) {
+    const r = hash(`s${k}`);
+    ctx.fillStyle = Math.sin(t / 400 + k * 2) > 0.3 ? '#ffffff' : '#8890b0';
+    ctx.fillRect(x + 3.5 + r % (w - 7), y + 3.5 + (r >>> 8) % (h - 12), 0.5, 0.5);
+  }
+  const mx = x + w - 13, my = y + 7;
+  ctx.fillStyle = 'rgba(240,240,208,0.12)'; ctx.beginPath(); ctx.arc(mx + 2.5, my + 2.5, 6, 0, 7); ctx.fill();
+  ctx.fillStyle = '#f0f0d0'; ctx.fillRect(mx, my + 0.5, 5, 4); ctx.fillRect(mx + 0.5, my, 4, 5);
+  ctx.fillStyle = '#c8c8a8'; ctx.fillRect(mx + 1, my + 1.5, 1, 1); ctx.fillRect(mx + 3, my + 3, 0.5, 0.5);
+  ctx.fillStyle = '#2a1a10'; ctx.fillRect(x + w / 2 - 1, y + 3, 2, h - 6); ctx.fillRect(x + 3, y + h / 2 - 1, w - 6, 2); // переплёт
+  ctx.fillStyle = '#4a3020'; ctx.fillRect(x - 1, y + h - 1, w + 2, 2); // подоконник
+  ctx.fillStyle = '#6a4a30'; ctx.fillRect(x - 1, y + h - 1, w + 2, 0.5);
+}
+
+export function barrel(ctx, x, y) {
+  ctx.fillStyle = '#6a4020'; ctx.fillRect(x, y, 18, 18);
+  ctx.fillStyle = '#7a4c28'; ctx.fillRect(x + 1, y, 16, 18);
+  ctx.fillStyle = '#4e2e14'; for (let k = 3; k < 18; k += 4) ctx.fillRect(x + k, y, 0.5, 18); // клёпки
+  ctx.fillStyle = '#946038'; ctx.fillRect(x + 4.5, y, 1, 18);
+  ctx.fillStyle = '#3a3a3a'; ctx.fillRect(x, y + 3, 18, 2); ctx.fillRect(x, y + 13, 18, 2);
+  ctx.fillStyle = '#6a6a72'; ctx.fillRect(x, y + 3, 18, 0.5); ctx.fillRect(x, y + 13, 18, 0.5);
+  ctx.fillStyle = '#2a1a10'; ctx.fillRect(x + 8, y + 7, 2, 2);
+  ctx.fillStyle = '#8a8a8a'; ctx.fillRect(x + 8.5, y + 7.5, 1, 0.5); // кран
+}
+
+/** Холст двойной плотности: рисуем в пикселях сцены w×h, полпикселя — настоящий пиксель. */
 export function setupCanvas(canvas, w, h) {
-  canvas.width = w; canvas.height = h;
+  canvas.width = w * 2; canvas.height = h * 2;
   const ctx = canvas.getContext('2d');
   ctx.imageSmoothingEnabled = false;
+  ctx.scale(2, 2);
   return ctx;
 }
 

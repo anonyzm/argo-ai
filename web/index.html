@@ -36,8 +36,9 @@
   .plaque b { display: block; font: 10px/1.5 var(--pixel); margin-bottom: 4px; overflow-wrap: anywhere; }
   .plaque small { display: block; color: var(--ink-soft); font-size: 15px; line-height: 1.3; max-height: 2.6em; overflow: hidden; }
   .meta { display: flex; gap: 8px; align-items: center; margin-top: 6px; font: 8px var(--pixel); color: var(--ink-soft); }
-  .newcard { display: grid; place-items: center; min-height: 200px; cursor: pointer; border: 0; font: 11px/1.8 var(--pixel); color: var(--gold); width: 100%; }
+  .newcard { display: grid; place-items: center; min-height: 200px; text-align: center; font: 9px/1.8 var(--pixel); color: var(--gold); }
   .newcard span { font-size: 34px; display: block; }
+  .newcard code { display: block; margin-top: 10px; font: 12px monospace; color: var(--parchment); overflow-wrap: anywhere; }
   .empty { font-style: italic; color: var(--parchment-dark); }
   .chronicle { margin-top: 40px; padding: 22px 26px; }
   .chronicle h2 { color: var(--ink); text-shadow: none; }
@@ -49,12 +50,7 @@
   .seal.resolved { background: var(--green); } .seal.unresolved { background: var(--red); } .seal.stopped { background: #6a6a6a; }
   .chronicle .when { font: 8px/1.8 var(--pixel); color: var(--ink-soft); text-align: right; }
   .chronicle .goal { color: var(--ink-soft); font-size: 15px; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60vw; }
-  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
-  .check { display: flex; gap: 8px; align-items: center; font: 17px var(--text); color: var(--ink); margin-top: 14px; }
-  .check input { width: auto; }
-  .err { color: var(--red); min-height: 1.4em; }
   @media (max-width: 700px) {
-    .row2 { grid-template-columns: 1fr; }
     .chronicle { padding: 16px 12px; }
     .chronicle li a { grid-template-columns: 30px 1fr; }
     .chronicle .when { grid-column: 2; text-align: left; }
@@ -64,7 +60,7 @@
 <body>
 <header class="hall">
   <canvas id="hall" aria-hidden="true"></canvas>
-  <div class="sign"><h1>ARGO</h1><p>таверна, где агенты спорят до истины</p></div>
+  <div class="sign"><h1>ARGO</h1><p>Agent discussion table</p></div>
 </header>
 
 <main>
@@ -79,43 +75,10 @@
   </section>
 </main>
 
-<dialog id="new" class="parchment">
-  <form id="form" method="dialog">
-    <h2 style="font-size:13px;margin:0 0 6px">Новый стол</h2>
-    <label for="f-title">Название</label>
-    <input id="f-title" name="title" required maxlength="200" placeholder="Падение выгрузки остатков 01.12">
-    <label for="f-goal">Цель обсуждения</label>
-    <textarea id="f-goal" name="goal" required rows="3" placeholder="Найти первопричину и меры, чтобы не повторилось"></textarea>
-    <div class="row2">
-      <div>
-        <label for="f-type">Тип</label>
-        <select id="f-type" name="goal_type">
-          <option value="task">Решение задачи</option>
-          <option value="incident">Разбор инцидента</option>
-          <option value="design">Проектирование процесса</option>
-          <option value="other">Другое</option>
-        </select>
-      </div>
-      <div>
-        <label for="f-rounds">Лимит раундов</label>
-        <input id="f-rounds" name="max_rounds" type="number" min="1" max="30" value="6">
-      </div>
-    </div>
-    <label for="f-ctx">Контекст и вводные</label>
-    <textarea id="f-ctx" name="context" rows="3" placeholder="Факты, ссылки, ограничения"></textarea>
-    <label for="f-done">Критерии готовности</label>
-    <textarea id="f-done" name="done_criteria" rows="2" placeholder="Когда считаем, что цель достигнута"></textarea>
-    <label class="check"><input type="checkbox" name="require_confirmation" checked> Итог ведущего подтверждаю я</label>
-    <p class="err" id="err" role="alert"></p>
-    <button class="btn green" value="ok">Накрыть стол</button>
-    <button class="btn" value="cancel" formnovalidate>Отмена</button>
-  </form>
-</dialog>
-
 <button class="btn music" id="music" type="button"></button>
 
 <script type="module">
-import { setupCanvas, stoneWall, planks, flame, candle, mug, table, drawPatron, lookOf, PATRON_W, setupMusic, shade } from './pixel.js';
+import { setupCanvas, stoneWall, planks, flame, candle, mug, table, nightWindow, barrel, drawPatron, lookOf, PATRON_W, setupMusic, shade } from './pixel.js';
 
 setupMusic(document.getElementById('music'));
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -129,17 +92,21 @@ function drawHall(t) {
   const c = hall;
   stoneWall(c, 0, 0, 320, 92);
   c.fillStyle = '#2a1a10'; c.fillRect(0, 0, 320, 4); c.fillRect(0, 22, 320, 3);
-  // окно с луной
-  c.fillStyle = '#2a1a10'; c.fillRect(14, 34, 30, 34);
-  c.fillStyle = '#1a2a4a'; c.fillRect(17, 37, 24, 28);
-  c.fillStyle = '#f0f0d0'; c.fillRect(31, 41, 5, 5);
-  c.fillStyle = '#2a1a10'; c.fillRect(28, 37, 2, 28); c.fillRect(17, 50, 24, 2);
+  nightWindow(c, 14, 34, 30, 34, t);
   // камин
-  c.fillStyle = '#5a5060'; c.fillRect(56, 40, 52, 52);
+  stoneWall(c, 56, 40, 52, 52, '#5a5060');
   c.fillStyle = '#6a6070'; c.fillRect(52, 36, 60, 6);
+  c.fillStyle = '#8a8098'; c.fillRect(52, 36, 60, 0.5);
+  c.fillStyle = '#4a4050'; c.fillRect(52, 41.5, 60, 0.5);
   c.fillStyle = '#120a08'; c.fillRect(64, 56, 36, 36);
+  c.fillStyle = '#2a1a14'; c.fillRect(64, 56, 36, 2); c.fillRect(64, 56, 1, 36); c.fillRect(99, 56, 1, 36);
   for (let i = 0; i < 5; i++) flame(c, 70 + i * 6, 88, t + i * 70, 2);
   c.fillStyle = '#4a2a12'; c.fillRect(66, 86, 32, 4);
+  c.fillStyle = '#6a3a1a'; c.fillRect(66, 86, 32, 0.5);
+  c.fillStyle = Math.sin(t / 120) > 0 ? '#ff6020' : '#c83010'; c.fillRect(70, 89.5, 1, 0.5); c.fillRect(81, 89.5, 1.5, 0.5); c.fillRect(90, 89.5, 1, 0.5); // угли
+  // котелок на камине
+  c.fillStyle = '#2a2a30'; c.fillRect(76, 30, 12, 6); c.fillRect(77, 29, 10, 1);
+  c.fillStyle = '#4a4a52'; c.fillRect(77, 30, 1, 5);
   c.fillStyle = 'rgba(255,140,40,0.07)'; c.beginPath(); c.arc(82, 80, 46 + Math.sin(t / 200) * 2, 0, 7); c.fill();
   // фонари
   for (const x of [130, 200]) {
@@ -159,11 +126,7 @@ function drawHall(t) {
   c.fillStyle = '#8a5a30'; c.fillRect(212, 76, 108, 3);
   mug(c, 236, 76); mug(c, 296, 76);
   // бочки
-  for (const x of [120, 142]) {
-    c.fillStyle = '#6a4020'; c.fillRect(x, 74, 18, 18);
-    c.fillStyle = '#3a3a3a'; c.fillRect(x, 77, 18, 2); c.fillRect(x, 87, 18, 2);
-    c.fillStyle = '#2a1a10'; c.fillRect(x + 8, 81, 2, 2);
-  }
+  for (const x of [120, 142]) barrel(c, x, 74);
   planks(c, 0, 92, 320, 18);
 }
 
@@ -212,10 +175,9 @@ function render() {
         <div class="meta"><span class="badge ${r.status}">${esc(r.status_ru)}</span>
           ${r.status === 'lobby' ? '' : `раунд ${Math.min(r.round, r.max_rounds)}/${r.max_rounds}`} · ${r.people.length} за столом</div>
       </div>
-    </a>`).join('') + `<button class="tcard newcard" id="newbtn" type="button"><div><span>+</span>Новый стол</div></button>`;
+    </a>`).join('') + `<div class="tcard newcard"><div><span>+</span>Новый стол накрывает агент<code>/mcp__argo__create &lt;цель&gt;</code></div></div>`;
   canvases.clear();
   tables.querySelectorAll('canvas').forEach((cv) => canvases.set(cv.dataset.id, setupCanvas(cv, 120, 62)));
-  document.getElementById('newbtn').onclick = () => document.getElementById('new').showModal();
 
   const fmtDate = (d) => new Date(d).toLocaleString('ru-RU', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
   const glyph = { resolved: '✔', unresolved: '✖', stopped: '■' };
@@ -249,21 +211,6 @@ let lastFrame = 0;
   requestAnimationFrame(loop);
 })(0);
 
-// ---------- новый стол ----------
-const dlg = document.getElementById('new');
-document.getElementById('form').addEventListener('submit', async (e) => {
-  if (e.submitter?.value !== 'ok') return;
-  e.preventDefault();
-  const f = new FormData(e.target);
-  const body = Object.fromEntries(f);
-  body.max_rounds = Number(body.max_rounds);
-  body.require_confirmation = f.has('require_confirmation');
-  const res = await fetch('/api/rooms', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-  const data = await res.json();
-  if (!res.ok) { document.getElementById('err').textContent = data.error; return; }
-  dlg.close();
-  location.href = `room.html?id=${data.id}`;
-});
 </script>
 </body>
 </html>
