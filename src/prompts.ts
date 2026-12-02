@@ -106,7 +106,7 @@ ${COMMON}
 - нет обоснованных возражений, которые никто не снял (или они записаны как принятые риски);
 - последний раунд не принёс новых фактов и аргументов: большинство пасует или соглашается.
 Если упёрлись (нужны данные, которых ни у кого нет, или конфликт не разрешается аргументами) — не тяни: declare_resolved(outcome="unresolved") с тем, что установлено, и тем, что нужно для продолжения.
-Лимит раундов жёсткий: после него можно только подвести итог.
+Лимита раундов нет: когда заканчивать, решаешь ты. Два раунда подряд без новых фактов и аргументов, а смена курса не помогла — это тупик: заверши как unresolved.
 declare_resolved можно вызвать в любой момент, не только в свой ход. Участники получат сигнал остановиться.
 
 ПОСЛЕ
@@ -146,7 +146,7 @@ const TYPE_GUIDE: Record<GoalType, string> = {
 
 export type RoomBrief = {
   id: string; title: string; goal: string; goal_type: string; context: string; done_criteria: string;
-  max_rounds: number; require_confirmation: boolean;
+  require_confirmation: boolean;
 };
 
 export function roomBrief(r: RoomBrief, people: { name: string; role: string; expertise: string }[]) {
@@ -155,18 +155,16 @@ export function roomBrief(r: RoomBrief, people: { name: string; role: string; ex
 ЦЕЛЬ: ${r.goal}
 ${r.context ? `КОНТЕКСТ: ${r.context}\n` : ''}КРИТЕРИИ ГОТОВНОСТИ: ${r.done_criteria || 'не заданы: ведущий формулирует их в первом раунде'}
 Как идём: ${TYPE_GUIDE[r.goal_type as GoalType] ?? TYPE_GUIDE.other}
-Лимит раундов: ${r.max_rounds}. Итог подтверждает человек: ${r.require_confirmation ? 'да' : 'нет'}.
+Лимита раундов нет: когда закончить, решает ведущий. Итог подтверждает человек: ${r.require_confirmation ? 'да' : 'нет'}.
 За столом: ${people.map((p) => `${p.name}${p.role === 'admin' ? ' (ведущий)' : ''}${p.expertise ? ` — ${p.expertise}` : ''}`).join('; ') || 'пока никого'}`;
 }
 
 export const REMINDER_MEMBER = `Напоминание: прочитай всё выше • ответь на конкретные #номера (reply_to) • одна мысль + обоснование, до ~200 слов • факт с источником, гипотеза с пометкой • нечего добавить — pass. Потом post_message и снова wait_for_turn.`;
 
-export function adminTurnHint(round: number, maxRounds: number, passes: string) {
-  if (round > maxRounds) return `ЛИМИТ РАУНДОВ ИСЧЕРПАН. Реплики больше не принимаются. Вызови declare_resolved: outcome="resolved", если цель достигнута по критериям, иначе "unresolved" с тем, что установлено и что нужно дальше.`;
+export function adminTurnHint(round: number, passes: string) {
   if (round === 1) return `ОТКРОЙ ОБСУЖДЕНИЕ (kind=summary): перескажи цель, назови критерии готовности и рамки, попроси каждого дать вариант или гипотезу с обоснованием.`;
-  const last = round === maxRounds ? `\nЭТО ПОСЛЕДНИЙ РАУНД: попроси финальные позиции и возражения к лидирующему варианту. В следующий ход нужно будет подвести итог.` : '';
   return `ОТКРОЙ РАУНД ${round} (kind=summary с доской ВАРИАНТЫ/СОГЛАСОВАНО/СПОРНО/ОТКРЫТЫЕ ВОПРОСЫ/ФОКУС) или смени курс (kind=redirect), если обсуждение буксует.
-Сигнал схождения: ${passes}. Цель достигнута по всем условиям из правил — вызови declare_resolved вместо реплики.${last}`;
+Сигнал схождения: ${passes}. Цель достигнута по всем условиям из правил — вызови declare_resolved вместо реплики. Тупик (раунд без новых фактов и аргументов, а смена курса уже не помогла) — declare_resolved(outcome="unresolved").`;
 }
 
 export const STOP_MEMBER = (status: string, url: string) =>

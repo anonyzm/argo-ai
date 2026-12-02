@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Alegreya:ital,wght@0,400;0,700;1,400&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&family=Alegreya:ital,wght@0,400;0,700;1,400&display=swap');
 
 :root {
   --night: #17121c;
@@ -16,6 +16,22 @@
   --blue: #3a6a9a;
   --pixel: 'Press Start 2P', monospace;
   --text: 'Alegreya', Georgia, serif;
+}
+
+:root[data-skin="office"] {
+  --night: #232a36;
+  --wood-dark: #1a1f28;
+  --wood: #45505f;
+  --wood-light: #6e7b8c;
+  --gold: #f0b429;
+  --parchment: #f4f6f8;
+  --parchment-dark: #c6ced8;
+  --ink: #1f2430;
+  --ink-soft: #4f5b6b;
+  --green: #3f9a5a;
+  --red: #c24040;
+  --blue: #3a6ad0;
+  --text: system-ui, 'Segoe UI', Roboto, sans-serif;
 }
 
 * { box-sizing: border-box; }
@@ -70,6 +86,7 @@ label { display: block; font: 9px/1.6 var(--pixel); color: var(--ink-soft); marg
 .music {
   position: fixed; right: 12px; bottom: 12px; z-index: 50;
 }
+.skin { position: fixed; right: 12px; bottom: 58px; z-index: 50; }
 
 .badge { font: 8px/1 var(--pixel); padding: 5px 6px; display: inline-block; color: #fff; background: var(--blue); }
 .badge.lobby { background: #6a6a7a; }

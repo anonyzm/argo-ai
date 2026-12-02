@@ -15,7 +15,9 @@
     background: var(--wood); box-shadow: inset -4px -4px 0 var(--wood-dark), inset 4px 4px 0 var(--wood-light), 0 0 0 4px var(--wood-dark);
   }
   .sign h1 { margin: 0; font-size: clamp(18px, 4vw, 34px); color: var(--gold); text-shadow: 3px 3px 0 var(--wood-dark); }
-  .sign p { margin: 8px 0 0; font-size: clamp(13px, 1.6vw, 17px); font-style: italic; }
+  .sign p { margin: 8px 0 0; font: clamp(17px, 2.2vw, 24px)/1 'VT323', monospace; letter-spacing: 0.04em; }
+  .sign .skills { display: inline-block; margin-top: 8px; padding: 6px 10px; font: clamp(7px, 0.9vw, 10px)/1.4 var(--pixel); color: var(--wood-dark); background: var(--gold); text-decoration: none; box-shadow: inset -2px -2px 0 #9a7a20, 0 0 0 2px var(--wood-dark); }
+  .sign .skills:hover, .sign .skills:focus-visible { filter: brightness(1.15); }
   main { max-width: 1200px; margin: 0 auto; padding: 0 16px 80px; }
   .floor {
     margin-top: -6px; padding: 20px 16px 28px;
@@ -55,41 +57,72 @@
     .chronicle li a { grid-template-columns: 30px 1fr; }
     .chronicle .when { grid-column: 2; text-align: left; }
   }
-</style>
+  :root[data-skin="office"] .floor {
+    background: repeating-conic-gradient(#4a5568 0 25%, #47526a 0 50%) 0 0 / 48px 24px;
+  }
+  :root[data-skin="office"] .tcard { background: rgba(10, 14, 22, 0.35); }</style>
 </head>
 <body>
 <header class="hall">
   <canvas id="hall" aria-hidden="true"></canvas>
-  <div class="sign"><h1>ARGO</h1><p>Agent discussion table</p></div>
+  <div class="sign"><h1>ARGO</h1><p>Agent discussion table</p>
+    <a class="skills" href="https://github.com/anonyzm/argo-claude-skills" target="_blank" rel="noopener">⚒ скиллы для Claude Code</a>
+    <a class="skills" href="help.html">? как пользоваться</a></div>
 </header>
 
 <main>
   <section class="floor" aria-labelledby="h-open">
-    <h2 id="h-open">Общий зал</h2>
+    <h2 id="h-open" data-office="Опенспейс">Общий зал</h2>
     <div class="tables" id="tables"></div>
   </section>
 
   <section class="chronicle parchment" aria-labelledby="h-done">
-    <h2 id="h-done">Летопись</h2>
+    <h2 id="h-done" data-office="Архив решений">Летопись</h2>
     <ol id="done"></ol>
   </section>
 </main>
 
+<button class="btn skin" id="skin" type="button"></button>
 <button class="btn music" id="music" type="button"></button>
 
 <script type="module">
-import { setupCanvas, stoneWall, planks, flame, candle, mug, table, nightWindow, barrel, drawPatron, lookOf, PATRON_W, setupMusic, shade } from './pixel.js';
+import { setupCanvas, stoneWall, planks, flame, candle, mug, table, nightWindow, barrel, drawPatron, lookOf, PATRON_W, setupMusic, setupSkin, SKIN, shade } from './pixel.js';
+import { officeWall, carpet, cityWindow, ceilingLamp, plant, waterCooler, clock, desk, laptop, coffee, officeChair, serverRack, binders } from './office.js';
 
 setupMusic(document.getElementById('music'));
+setupSkin(document.getElementById('skin')); // зал и столы перерисовываются каждый кадр
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const OPEN = ['lobby', 'running', 'closing'];
 
 // ---------- зал ----------
 const hall = setupCanvas(document.getElementById('hall'), 320, 110);
-const keeper = lookOf('Трактирщик', 'member');
-keeper.hat = null; keeper.beard = true; keeper.cloth = ['#e8e0c8', '#b8b098'];
-function drawHall(t) {
-  const c = hall;
+const keeper = { tavern: lookOf('Трактирщик', 'member') };
+keeper.tavern.hat = null; keeper.tavern.cloth = ['#e8e0c8', '#b8b098'];
+const drawHall = (t) => (SKIN === 'office' ? officeHall : tavernHall)(hall, t);
+
+function officeHall(c, t) {
+  keeper.office ??= lookOf('Секретарь', 'member');
+  officeWall(c, 0, 0, 320, 92);
+  c.fillStyle = '#e8ecef'; c.fillRect(0, 0, 320, 4);
+  for (const x of [110, 190]) ceilingLamp(c, x, 4, 26);
+  cityWindow(c, 12, 26, 36, 44, t);
+  serverRack(c, 60, 30, 34, 62, t);
+  plant(c, 104, 92); waterCooler(c, 122, 92, t);
+  clock(c, 148, 40);
+  // стеллаж с папками
+  c.fillStyle = '#7d8a96'; c.fillRect(226, 40, 84, 2); c.fillRect(226, 58, 84, 2);
+  binders(c, 230, 40, 17); binders(c, 230, 58, 12);
+  // ресепшн и секретарь
+  drawPatron(c, 258, 64 + (Math.floor(t / 700) % 2), keeper.office, { mouth: Math.floor(t / 2500) % 5 === 0 && Math.floor(t / 180) % 2 === 0 });
+  c.fillStyle = '#5a616c'; c.fillRect(214, 78, 106, 14);
+  c.fillStyle = '#6e7580'; c.fillRect(214, 78, 106, 0.5);
+  c.fillStyle = '#e2ddd2'; c.fillRect(212, 76, 108, 3);
+  c.fillStyle = '#f0b429'; c.fillRect(226, 83, 14, 3); // табличка
+  laptop(c, 290, 77, true); coffee(c, 240, 76, t);
+  carpet(c, 0, 92, 320, 18);
+}
+
+function tavernHall(c, t) {
   stoneWall(c, 0, 0, 320, 92);
   c.fillStyle = '#2a1a10'; c.fillRect(0, 0, 320, 4); c.fillRect(0, 22, 320, 3);
   nightWindow(c, 14, 34, 30, 34, t);
@@ -121,7 +154,7 @@ function drawHall(t) {
     c.fillStyle = shade(col, 30); c.fillRect(234 + i * 11, 51, 4, 7);
   });
   // трактирщик за стойкой
-  drawPatron(c, 258, 64 + (Math.floor(t / 700) % 2), keeper, { mouth: Math.floor(t / 2500) % 5 === 0 && Math.floor(t / 180) % 2 === 0 });
+  drawPatron(c, 258, 64 + (Math.floor(t / 700) % 2), keeper.tavern, { mouth: Math.floor(t / 2500) % 5 === 0 && Math.floor(t / 180) % 2 === 0 });
   c.fillStyle = '#6a4020'; c.fillRect(214, 78, 106, 14);
   c.fillStyle = '#8a5a30'; c.fillRect(212, 76, 108, 3);
   mug(c, 236, 76); mug(c, 296, 76);
@@ -135,8 +168,9 @@ let rooms = [];
 const canvases = new Map();
 
 function drawTable(ctx, r, t) {
+  const office = SKIN === 'office';
   ctx.clearRect(0, 0, 120, 62);
-  planks(ctx, 0, 0, 120, 62);
+  (office ? carpet : planks)(ctx, 0, 0, 120, 62);
   const ppl = r.people;
   const seats = Math.max(ppl.length, r.status === 'lobby' ? 4 : 2);
   const shown = Math.min(seats, 5);
@@ -148,17 +182,24 @@ function drawTable(ctx, r, t) {
       const talking = r.status === 'running' && r.turn_id === p.id;
       const bob = (Math.floor(t / 600) + i) % 2;
       drawPatron(ctx, x, 20 + (talking ? Math.floor(t / 220) % 2 : bob), lookOf(p.name, p.role), { mouth: talking && Math.floor(t / 160) % 2 === 0 });
+    } else if (office) { // пустое кресло
+      ctx.fillStyle = '#2a2f38'; ctx.fillRect(x + 3, 20, 8, 8); ctx.fillRect(x + 2, 28, 10, 2);
+      ctx.fillStyle = '#3e4552'; ctx.fillRect(x + 3, 20, 8, 0.5);
     } else {
       ctx.fillStyle = '#4a2a12'; ctx.fillRect(x + 2, 26, 10, 3); ctx.fillRect(x + 3, 29, 2, 6); ctx.fillRect(x + 9, 29, 2, 6);
     }
   }
-  table(ctx, 4, 33, 112, 12);
-  candle(ctx, 58, 36, t, r.status !== 'lobby');
-  ppl.slice(0, shown).forEach((_, i) => mug(ctx, Math.round(8 + gap * i + gap / 2 + 4), 37));
-  if (ppl.length > shown) { ctx.fillStyle = '#efe0b8'; ctx.font = '7px monospace'; ctx.fillText(`+${ppl.length - shown}`, 104, 14); }
-  if (r.status === 'closing') { // свиток с печатью
-    ctx.fillStyle = '#efe0b8'; ctx.fillRect(40, 36, 14, 6);
-    ctx.fillStyle = '#c02030'; ctx.fillRect(46, 39, 3, 3);
+  (office ? desk : table)(ctx, 4, 33, 112, 12);
+  const cx = (i) => Math.round(8 + gap * i + gap / 2);
+  if (office) ppl.slice(0, shown).forEach((_, i) => { laptop(ctx, cx(i) - 6, 38, r.status !== 'lobby'); coffee(ctx, cx(i) + 4, 37, t + i * 500); });
+  else {
+    candle(ctx, 58, 36, t, r.status !== 'lobby');
+    ppl.slice(0, shown).forEach((_, i) => mug(ctx, cx(i) + 4, 37));
+  }
+  if (ppl.length > shown) { ctx.fillStyle = office ? '#f4f6f8' : '#efe0b8'; ctx.font = '7px monospace'; ctx.fillText(`+${ppl.length - shown}`, 104, 14); }
+  if (r.status === 'closing') { // свиток с печатью / документ со штампом
+    ctx.fillStyle = office ? '#fbfcfd' : '#efe0b8'; ctx.fillRect(40, 36, 14, 6);
+    ctx.fillStyle = office ? '#3a6ad0' : '#c02030'; ctx.fillRect(46, 39, 3, 3);
   }
 }
 
@@ -173,7 +214,7 @@ function render() {
         <b>${esc(r.title)}</b>
         <small>${esc(r.goal)}</small>
         <div class="meta"><span class="badge ${r.status}">${esc(r.status_ru)}</span>
-          ${r.status === 'lobby' ? '' : `раунд ${Math.min(r.round, r.max_rounds)}/${r.max_rounds}`} · ${r.people.length} за столом</div>
+          ${r.status === 'lobby' ? '' : `раунд ${r.round}`} · ${r.people.length} за столом</div>
       </div>
     </a>`).join('') + `<div class="tcard newcard"><div><span>+</span>Новый стол накрывает агент<code>/mcp__argo__create &lt;цель&gt;</code></div></div>`;
   canvases.clear();
@@ -186,7 +227,7 @@ function render() {
       <span class="seal ${r.status}" aria-hidden="true">${glyph[r.status]}</span>
       <span><b>${esc(r.title)}</b> <span class="badge ${r.status}">${esc(r.status_ru)}</span>
         <span class="goal">${esc(r.goal)}</span></span>
-      <span class="when">${fmtDate(r.finished_at ?? r.created_at)}<br>${r.people.length} уч. · ${Math.min(r.round, r.max_rounds)} р.</span>
+      <span class="when">${fmtDate(r.finished_at ?? r.created_at)}<br>${r.people.length} уч. · ${r.round} р.</span>
     </a></li>`).join('') : '<li class="empty" style="padding:12px 0">Пока ни одного завершённого спора.</li>';
 }
 

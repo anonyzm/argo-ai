@@ -1,4 +1,4 @@
-// Пиксель-арт таверны и фоновая музыка. Без ассетов: всё рисуется и синтезируется в браузере.
+// Пиксель-арт таверны, персонажи, выбор скина и фоновая музыка. Без ассетов: всё рисуется и синтезируется в браузере.
 import { BROWS, EYES, NOSES, MOUTHS, MARKS, FACIAL_HAIR, HAIRSTYLES } from './faces.js';
 
 // ---------- персонажи ----------
@@ -8,6 +8,11 @@ const HAIRS = ['#2b1d0e', '#5a3418', '#c8a050', '#8a8a8a', '#a8402a', '#e8dcc0',
 const CLOTHES = [['#2f6b8a', '#1f4a60'], ['#8a2f2f', '#5a1d1d'], ['#3f6b2f', '#2a4a1f'], ['#6b4a8a', '#4a3060'],
   ['#8a6b2f', '#60481d'], ['#2f3f7a', '#1d284f'], ['#7a5a3a', '#503820'], ['#4a7a72', '#2f504a']];
 const HATS = ['#5a3418', '#2f2f3a', '#7a2f2f', '#3f5a2f', '#5a4a7a'];
+// офис: рубашки и пиджаки, отделка B по центру — галстук или планка
+const SUITS = [['#dfe3ea', '#aab0bc'], ['#8aaed0', '#5a7ea0'], ['#4a5060', '#30343e'], ['#2a3450', '#1a2238'],
+  ['#c8b89a', '#9a8a6e'], ['#3a3a3e', '#232326'], ['#6f8f72', '#4e6a52'], ['#a0606a', '#704048']];
+const TIES = ['#c03040', '#3050a0', '#40806a', '#e8e8e8', '#6a4a8a'];
+const HEADPHONES = ['#2a2f38', '#e8ecef', '#d04040', '#3a6ad0'];
 
 const IRISES = ['#3a6ad0', '#3f8a4a', '#6a4220', '#7a7a8a', '#9a6a20'];
 
@@ -84,9 +89,70 @@ const OVERLAYS = {
     '......OKKKKKKKKKKKKkKO......',
     '...OOkkkkkkkkkkkkkkkkkkOO...',
     '....OOOOOOOOOOOOOOOOOOOO....']],
+  headset: [-2, [ // офисная гарнитура ведущего: дуга, амбушюры, микрофон
+    '..........OOOOOOOO..........',
+    '........OOKKKKKKKKOO........',
+    '.......OKO........OKO.......',
+    '......OKO..........OKO......',
+    '.....OKO............OKO.....',
+    '.....OKO............OKO.....',
+    '.....OKO............OKO.....',
+    '....OKKKO..........OKKKO....',
+    '...OKkKKO..........OKKkKO...',
+    '...OKkKKO..........OKKkKO...',
+    '...OKkKKO..........OKKkKO...',
+    '....OKKKO..........OkOOO....',
+    '.....OOO...........Ok.......',
+    '...................OkOOO....',
+    '....................OOkGO...',
+    '.......................OO...']],
+  phones: [-2, [ // наушники
+    '..........OOOOOOOO..........',
+    '........OOKKKKKKKKOO........',
+    '.......OKO........OKO.......',
+    '......OKO..........OKO......',
+    '.....OKO............OKO.....',
+    '.....OKO............OKO.....',
+    '.....OKO............OKO.....',
+    '....OKKKO..........OKKKO....',
+    '...OKkKKO..........OKKkKO...',
+    '...OKkKKO..........OKKkKO...',
+    '...OKkKKO..........OKKkKO...',
+    '....OKKKO..........OKKKO....',
+    '.....OOO............OOO.....']],
 };
+for (const [k, [, rows]] of Object.entries(OVERLAYS)) console.assert(rows.every((r) => r.length === 28), k);
 
-function hash(s) {
+// ---------- скин ----------
+// Скин — только оформление: таверна или офис. Выбор живёт в браузере зрителя.
+
+export let SKIN = (() => { try { return localStorage.getItem('argo-skin') === 'tavern' ? 'tavern' : 'office'; } catch { return 'office'; } })();
+const SKIN_RU = { tavern: 'таверна', office: 'офис' };
+
+function applySkin() {
+  document.documentElement.dataset.skin = SKIN;
+  // подписи под скин: data-office хранит офисный вариант, исходный текст — таверна
+  document.querySelectorAll('[data-office]').forEach((el) => {
+    el.dataset.tavern ??= el.textContent;
+    el.textContent = SKIN === 'office' ? el.dataset.office : el.dataset.tavern;
+  });
+}
+applySkin();
+
+/** Кнопка смены скина; onChange — перерисовать то, что рисуется не каждый кадр. */
+export function setupSkin(button, onChange = () => {}) {
+  const render = () => { button.textContent = `◐ ${SKIN_RU[SKIN]}`; };
+  button.title = 'Сменить оформление: таверна / офис';
+  button.addEventListener('click', (e) => {
+    e.stopPropagation();
+    SKIN = SKIN === 'office' ? 'tavern' : 'office';
+    try { localStorage.setItem('argo-skin', SKIN); } catch {}
+    applySkin(); render(); onChange();
+  });
+  render();
+}
+
+export function hash(s) {
   let h = 2166136261;
   for (const ch of s) h = Math.imul(h ^ ch.codePointAt(0), 16777619);
   return h >>> 0;
@@ -103,6 +169,11 @@ export function lookOf(name, role, human = false) {
     mouth: part(MOUTHS, 'mouth'), marks: part(MARKS, 'marks', 6), facial: part(FACIAL_HAIR, 'facial', 5), hairstyle: part(HAIRSTYLES, 'hair'),
   };
   if (human) return { ...face, hair: '#3a3a3a', cloth: ['#6b6b6b', '#454545'], hat: 'hood', hatColor: '#4a4a52', trim: '#8a7a5a' };
+  if (SKIN === 'office') return {
+    ...face, hair: pick(HAIRS, 4), cloth: pick(SUITS, 8),
+    hat: role === 'admin' ? 'headset' : [null, null, 'phones', null][(h >>> 12) % 4],
+    hatColor: role === 'admin' ? '#2a2f38' : pick(HEADPHONES, 16), trim: role === 'admin' ? '#e8c040' : pick(TIES, 20),
+  };
   return {
     ...face, hair: pick(HAIRS, 4), cloth: pick(CLOTHES, 8),
     hat: role === 'admin' ? 'crown' : [null, 'hood', 'cap', 'feather', null][(h >>> 12) % 5],
@@ -133,7 +204,8 @@ export function drawPatron(ctx, x, y, look, pose = {}) {
   paint([0, BODY]);
   for (const f of [look.marks, look.nose, pose.mouth ? look.mouth.o : look.mouth.c, look.brows, look.eyes]) paint(f, 8);
   paint(look.facial);
-  paint(look.hairstyle, 0, look.hat === 'hood' ? 14 : look.hat ? 0 : -99); // под шляпой макушку не видно
+  const onTop = !look.hat || look.hat === 'headset' || look.hat === 'phones'; // наушники причёску не прячут
+  paint(look.hairstyle, 0, look.hat === 'hood' ? 14 : onTop ? -99 : 0); // под шляпой макушку не видно
   if (look.hat) paint(OVERLAYS[look.hat]);
   if (pose.hand) { // поднятая рука справа
     rect(colors.O, 27, -1, 6, 23);
@@ -295,18 +367,21 @@ export function setupCanvas(canvas, w, h) {
 }
 
 // ---------- музыка ----------
-// Тихая процедурная таверна: щипковая «лютня» перебирает аккорды в ре-дорийском, «свирель» ведёт мелодию.
+// Тихая процедурная музыка под скин. Таверна: щипковая «лютня» перебирает аккорды в ре-дорийском, «свирель» ведёт мелодию.
 
 const PROGRESSION = [[50, 57, 62, 65], [48, 55, 60, 64], [50, 57, 62, 65], [45, 52, 57, 60],
   [50, 57, 62, 65], [48, 55, 60, 64], [53, 60, 65, 69], [45, 52, 57, 64]];
 const DORIAN = [62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79, 81];
 const ARP = [0, 1, 2, 3, 2, 1]; // 3/4, восьмыми
 const hz = (m) => 440 * 2 ** ((m - 69) / 12);
+// Офис: лаунж-джаз в лифте — электропиано на ii–V–I–vi, бас, тихий хай-хэт со свингом, редкие ноты вибрафона.
+const OFFICE_PROG = [[38, [53, 57, 60, 64]], [43, [53, 57, 59, 64]], [36, [52, 55, 59, 62]], [45, [55, 59, 60, 64]]];
+const PENTA = [72, 74, 76, 79, 81, 84];
 
 export function setupMusic(button) {
-  let ac, out, timer, nextTime = 0, step = 0, deg = 4;
+  let ac, out, noise, timer, nextTime = 0, step = 0, deg = 4;
   let on = (() => { try { return localStorage.getItem('argo-music') !== 'off'; } catch { return true; } })();
-  const EIGHTH = 60 / 72 / 2;
+  const EIGHTH = 60 / 72 / 2, SWING = 60 / 84 / 2;
 
   function init() {
     ac = new AudioContext();
@@ -322,6 +397,38 @@ export function setupMusic(button) {
     verb.buffer = ir;
     const wet = ac.createGain(); wet.gain.value = 0.35;
     out.connect(ac.destination); out.connect(verb); verb.connect(wet); wet.connect(ac.destination);
+    noise = ac.createBuffer(1, Math.floor(ac.sampleRate / 10), ac.sampleRate);
+    noise.getChannelData(0).forEach((_, i, d) => { d[i] = Math.random() * 2 - 1; });
+  }
+
+  function keys(m, t, vel) { // электропиано: синус с колокольным призвуком
+    const g = ac.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vel, t + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 2.2);
+    for (const [mul, amp] of [[1, 1], [2, 0.18], [7, 0.03]]) {
+      const o = ac.createOscillator(); o.type = 'sine'; o.frequency.value = hz(m) * mul;
+      const a = ac.createGain(); a.gain.value = amp;
+      o.connect(a); a.connect(g); o.start(t); o.stop(t + 2.3);
+    }
+    g.connect(out);
+  }
+
+  function hat(t, vel) {
+    const src = ac.createBufferSource(); src.buffer = noise;
+    const hp = ac.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 7000;
+    const g = ac.createGain();
+    g.gain.setValueAtTime(vel, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
+    src.connect(hp); hp.connect(g); g.connect(out); src.start(t); src.stop(t + 0.06);
+  }
+
+  function officeStep() {
+    const beat = step % 8, [root, chord] = OFFICE_PROG[Math.floor(step / 8) % OFFICE_PROG.length];
+    if (beat === 0 || beat === 3) chord.forEach((n) => keys(n, nextTime, beat ? 0.11 : 0.15));
+    if (beat === 0 || beat === 4) pluck(root + (beat ? 7 : 0), nextTime, 0.55);
+    hat(nextTime, beat % 2 ? 0.05 : 0.09);
+    if (beat % 2 === 0 && Math.random() < 0.22) keys(PENTA[Math.floor(Math.random() * PENTA.length)], nextTime, 0.09);
+    nextTime += SWING * (beat % 2 ? 0.8 : 1.2); // свинг
   }
 
   function pluck(m, t, vel) {
@@ -354,6 +461,7 @@ export function setupMusic(button) {
 
   function schedule() {
     while (nextTime < ac.currentTime + 0.4) {
+      if (SKIN === 'office') { officeStep(); step++; continue; }
       const bar = Math.floor(step / 6) % PROGRESSION.length, beat = step % 6;
       const chord = PROGRESSION[bar];
       pluck(chord[ARP[beat]] - (beat === 0 ? 12 : 0), nextTime, beat === 0 ? 0.5 : 0.3);

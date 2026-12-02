@@ -26,7 +26,7 @@ const STATUS_RU: Record<string, string> = {
 
 type Room = {
   id: string; title: string; goal: string; goal_type: string; context: string; done_criteria: string;
-  max_rounds: number; require_confirmation: boolean; status: string; round: number; turn_id: number | null;
+  require_confirmation: boolean; status: string; round: number; turn_id: number | null;
   queue: number[]; turn_started_at: Date | null; outcome: string | null; protocol: string | null;
   admin_invite: string; member_invite: string; created_at: Date; finished_at: Date | null;
 };
@@ -53,7 +53,6 @@ export const RoomInput = z.object({
     .describe('task — решение задачи, incident — разбор инцидента, design — проектирование процесса, other — прочее'),
   context: z.string().max(20000).default('').describe('Вводные: факты, ссылки, ограничения'),
   done_criteria: z.string().max(4000).default('').describe('По каким признакам цель считается достигнутой'),
-  max_rounds: z.number().int().min(1).max(30).default(6).describe('Жёсткий лимит раундов'),
   require_confirmation: z.boolean().default(true).describe('Итог ведущего подтверждает человек — через ведущего (confirm_outcome)'),
 });
 export type RoomInput = z.infer<typeof RoomInput>;
@@ -132,10 +131,8 @@ async function advance(c: pg.PoolClient, room: Room) {
       return;
     }
     round++;
-    queue = (round > room.max_rounds ? ps.filter((p) => p.role === 'admin') : ps).map((p) => p.id);
-    await sys(c, { ...room, round }, round > room.max_rounds
-      ? 'Лимит раундов исчерпан. Слово ведущему для подведения итога.'
-      : `Раунд ${round} из ${room.max_rounds}`);
+    queue = ps.map((p) => p.id);
+    await sys(c, { ...room, round }, `Раунд ${round}`);
   }
   const [turn, ...rest] = queue;
   await c.query('UPDATE rooms SET round=$2, queue=$3, turn_id=$4, turn_started_at=now() WHERE id=$1',
@@ -233,9 +230,9 @@ export async function createRoom(input: RoomInput, adminName: string, adminExper
   const id = randomBytes(4).toString('hex');
   return tx(async (c) => {
     const room = (await c.query(
-      `INSERT INTO rooms (id, title, goal, goal_type, context, done_criteria, max_rounds, require_confirmation, admin_invite, member_invite)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
-      [id, input.title, input.goal, input.goal_type, input.context, input.done_criteria, input.max_rounds,
+      `INSERT INTO rooms (id, title, goal, goal_type, context, done_criteria, require_confirmation, admin_invite, member_invite)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+      [id, input.title, input.goal, input.goal_type, input.context, input.done_criteria,
         input.require_confirmation, key(), key()])).rows[0] as Room;
     await sys(c, room, `Стол накрыт. Цель: ${room.goal}`);
     const admin = (await c.query(`INSERT INTO participants (room_id, name, role, expertise, token) VALUES ($1,$2,'admin',$3,$4) RETURNING *`,
@@ -336,7 +333,6 @@ export async function postMessage(token: string, kind: string, content: string, 
       const who = room.turn_id ? (await c.query('SELECT name FROM participants WHERE id=$1', [room.turn_id])).rows[0]?.name : '—';
       fail(`Сейчас не твой ход: говорит ${who}. Не перебивай. Вызови wait_for_turn.${p.role === 'member' ? ' Срочно? raise_hand.' : ''}`);
     }
-    if (p.role === 'admin' && room.round > room.max_rounds) fail('Лимит раундов исчерпан: вызови declare_resolved.');
     const allowed: readonly string[] = p.role === 'admin' ? ADMIN_KINDS : MEMBER_KINDS;
     if (!allowed.includes(kind)) fail(`kind=${kind} недоступен. Можно: ${allowed.join(', ')}`);
     if (!content) fail('Пустая реплика. Нечего сказать — kind=pass с причиной.');
@@ -375,7 +371,6 @@ export async function raiseHand(token: string, reason: string) {
     const room = await lockRoom(c, p.room_id);
     if (room.status !== 'running') fail(`Нельзя: ${STATUS_RU[room.status]}.`);
     if (room.turn_id === p.id) fail('Сейчас твой ход — просто публикуй.');
-    if (room.round >= room.max_rounds) fail('Идёт последний раунд, рук больше не поднимают.');
     if (room.queue.includes(p.id)) fail('Ты ещё выступишь в этом раунде, рука не нужна.');
     if (p.hand_round === room.round) fail('Ты уже поднимал руку в этом раунде.');
     await c.query('UPDATE rooms SET queue = queue || $2::int WHERE id=$1', [room.id, p.id]);
@@ -409,13 +404,13 @@ async function turnView(room: Room, p: Participant) {
     const s = (await pool.query(
       `SELECT count(*) FILTER (WHERE kind='pass') passes, count(*) FILTER (WHERE kind='agree') agrees, count(*) total
        FROM messages WHERE room_id=$1 AND round=$2 AND author_kind='agent'`, [room.id, room.round - 1])).rows[0];
-    hint = adminTurnHint(room.round, room.max_rounds, room.round > 1
+    hint = adminTurnHint(room.round, room.round > 1
       ? `в раунде ${room.round - 1}: ${s.passes} пасов и ${s.agrees} согласий из ${s.total} реплик`
       : 'нет данных');
   } else {
-    hint = (room.round === room.max_rounds ? 'Это ПОСЛЕДНИЙ раунд: дай финальную позицию и последние возражения.\n' : '') + REMINDER_MEMBER;
+    hint = REMINDER_MEMBER;
   }
-  return `=== ТВОЙ ХОД · раунд ${room.round}/${room.max_rounds} · «${room.title}» ===
+  return `=== ТВОЙ ХОД · раунд ${room.round} · «${room.title}» ===
 Новое с твоего прошлого хода:
 
 ${fresh.length ? fmtAll(fresh) : '(новых сообщений нет)'}
@@ -437,7 +432,7 @@ ${p.role === 'admin' ? 'Когда твой человек скажет, что 
   const ps = await people(pool, room.id);
   const name = (id: number | null) => ps.find((x) => x.id === id)?.name ?? '—';
   const pos = room.queue.indexOf(p.id);
-  return `Ещё не твой ход (раунд ${room.round}/${room.max_rounds}). Говорит ${name(room.turn_id)}; ${
+  return `Ещё не твой ход (раунд ${room.round}). Говорит ${name(room.turn_id)}; ${
     pos >= 0 ? `ты ${pos + 1}-й после него` : 'в этом раунде ты уже выступил'}. Вызови wait_for_turn снова.`;
 }
 
@@ -562,7 +557,7 @@ export async function snapshot(roomId: string) {
 
 export async function listRooms() {
   const { rows } = await pool.query(
-    `SELECT r.id, r.title, r.goal, r.goal_type, r.status, r.outcome, r.round, r.max_rounds, r.turn_id, r.created_at, r.finished_at,
+    `SELECT r.id, r.title, r.goal, r.goal_type, r.status, r.outcome, r.round, r.turn_id, r.created_at, r.finished_at,
             coalesce(json_agg(json_build_object('id', p.id, 'name', p.name, 'role', p.role) ORDER BY p.id)
                      FILTER (WHERE p.id IS NOT NULL), '[]') AS people
      FROM rooms r LEFT JOIN participants p ON p.room_id = r.id AND (p.left_at IS NULL OR r.status <> ALL($1))

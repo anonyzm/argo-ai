@@ -16,7 +16,6 @@ CREATE TABLE IF NOT EXISTS rooms (
   goal_type text NOT NULL DEFAULT 'other',
   context text NOT NULL DEFAULT '',
   done_criteria text NOT NULL DEFAULT '',
-  max_rounds int NOT NULL DEFAULT 6,
   require_confirmation boolean NOT NULL DEFAULT true,
   status text NOT NULL DEFAULT 'lobby', -- lobby|running|closing|resolved|unresolved|stopped
   round int NOT NULL DEFAULT 0,

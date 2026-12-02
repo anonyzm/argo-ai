@@ -49,7 +49,7 @@ test('repetition: повтор ловится, короткие и новые р
 test('полный цикл комнаты', async () => {
   const [admin, bob, eve] = await Promise.all([agent(), agent(), agent()]);
   const created = await admin('create_room', {
-    title: 'Тест', goal: 'Выбрать кеш', goal_type: 'task', max_rounds: 2, admin_name: 'Арбитр',
+    title: 'Тест', goal: 'Выбрать кеш', goal_type: 'task', admin_name: 'Арбитр',
   });
   assert.ok(!created.err, created.text);
   const A = tok(created.text);
@@ -66,7 +66,7 @@ test('полный цикл комнаты', async () => {
   assert.equal((await post('/api/rooms', { title: 'x', goal: 'y' })).status, 404, 'веб не создаёт комнаты');
   assert.equal((await post(`/api/rooms/${roomId}/start`, {})).status, 404, 'веб не управляет комнатой');
   assert.ok(!(await admin('start_discussion', { token: A })).err);
-  assert.match((await admin('wait_for_turn', { token: A })).text, /ТВОЙ ХОД · раунд 1\/2[\s\S]*ОТКРОЙ ОБСУЖДЕНИЕ/);
+  assert.match((await admin('wait_for_turn', { token: A })).text, /ТВОЙ ХОД · раунд 1 ·[\s\S]*ОТКРОЙ ОБСУЖДЕНИЕ/);
   assert.ok((await bob('post_message', { token: B, kind: 'proposal', content: 'вне очереди' })).err, 'нельзя перебивать');
   assert.ok((await admin('post_message', { token: A, kind: 'summary', content: 'Цель: выбрать кеш. Дайте варианты.' })).text.includes('#'));
 
@@ -87,7 +87,7 @@ test('полный цикл комнаты', async () => {
   assert.ok(rep.err && /повтор/.test(rep.text));
   await bob('post_message', { token: B, kind: 'pass', content: 'нечего добавить' });
 
-  assert.match((await admin('wait_for_turn', { token: A })).text, /раунд 2\/2[\s\S]*ПОСЛЕДНИЙ РАУНД/);
+  assert.match((await admin('wait_for_turn', { token: A })).text, /ТВОЙ ХОД · раунд 2 ·[\s\S]*ОТКРОЙ РАУНД 2/);
   const decl = await admin('declare_resolved', { token: A, outcome: 'resolved', summary: 'Кеш в памяти процесса' });
   assert.match(decl.text, /confirm_outcome/);
   assert.match((await eve('wait_for_turn', { token: E })).text, /предложил итог/);

@@ -70,14 +70,17 @@
   .hint { color: var(--ink-soft); font-size: 15px; margin: 6px 0; }
   .say textarea { margin-bottom: 6px; }
   .resolution-box { white-space: pre-wrap; background: #f8eed2; padding: 8px; margin: 8px 0; }
+  :root[data-skin="office"] code, :root[data-skin="office"] .resolution-box { background: #eef1f5; }
+  :root[data-skin="office"] .msg .ava { background: #dde3ea; }
   @media (max-width: 900px) { .cols { grid-template-columns: 1fr; } .bubble { max-width: 40vw; } }
 </style>
 </head>
 <body>
 <div class="top">
-  <a href="/">← в общий зал</a>
+  <a href="/" data-office="← в опенспейс">← в общий зал</a>
   <h1 id="title">…</h1>
   <span class="badge" id="status"></span>
+  <a href="help.html">? помощь</a>
 </div>
 
 <div class="stage">
@@ -98,19 +101,26 @@
   <aside class="side">
     <div class="parchment" id="control"></div>
     <div class="parchment">
-      <h2>За столом</h2>
+      <h2 data-office="На встрече">За столом</h2>
       <ul class="people" id="people"></ul>
     </div>
     <div class="parchment" id="invite"></div>
   </aside>
 </div>
 
+<button class="btn skin" id="skin" type="button"></button>
 <button class="btn music" id="music" type="button"></button>
 
 <script type="module">
-import { setupCanvas, stoneWall, planks, flame, candle, mug, table, nightWindow, drawPatron, lookOf, PATRON_W, setupMusic } from './pixel.js';
+import { setupCanvas, stoneWall, planks, flame, candle, mug, table, nightWindow, drawPatron, lookOf, PATRON_W, setupMusic, setupSkin, SKIN } from './pixel.js';
+import { officeWall, carpet, cityWindow, ceilingLamp, plant, waterCooler, clock, glassDoor, whiteboardFrame, desk, laptop, coffee, officeChair } from './office.js';
 
 setupMusic(document.getElementById('music'));
+setupSkin(document.getElementById('skin'), () => { // аватарки в ленте рисуются один раз — перерисуем под новый скин
+  if (!S) return;
+  $('log').innerHTML = ''; rendered = 0;
+  renderLog(); renderSide();
+});
 const id = new URLSearchParams(location.search).get('id');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const $ = (x) => document.getElementById(x);
@@ -138,9 +148,7 @@ function layout() {
   seats = Array.from({ length: n }, (_, i) => ({ p: ps[i], px, x: Math.round(40 + gap * i + (gap - PATRON_W * px) / 2), y: 98 - 13 * px }));
 }
 
-function drawScene(t) {
-  if (!S) return;
-  const st = S.room.status;
+function tavernBack(t, st) {
   stoneWall(ctx, 0, 0, W, 104);
   ctx.fillStyle = '#2a1a10'; ctx.fillRect(0, 0, W, 4); ctx.fillRect(0, 26, 4, 78); ctx.fillRect(W - 4, 26, 4, 78);
   nightWindow(ctx, 12, 20, 34, 40, t);
@@ -163,10 +171,32 @@ function drawScene(t) {
     if (lit) { flame(ctx, x + 2, 34, t + x, 2); ctx.fillStyle = 'rgba(255,170,60,0.08)'; ctx.beginPath(); ctx.arc(x + 2, 30, 26, 0, 7); ctx.fill(); }
   }
   planks(ctx, 0, 104, W, H - 104);
+}
+
+function officeBack(t, st) {
+  const lit = st !== 'stopped';
+  officeWall(ctx, 0, 0, W, 104);
+  ctx.fillStyle = '#e8ecef'; ctx.fillRect(0, 0, W, 4); // потолок
+  for (const x of [40, 140, 240]) ceilingLamp(ctx, x, 4, 40, lit);
+  cityWindow(ctx, 10, 18, 40, 46, t);
+  whiteboardFrame(ctx, 96, 5, 128, 52);
+  clock(ctx, 246, 24);
+  plant(ctx, 58, 81);
+  waterCooler(ctx, 262, 101, t);
+  glassDoor(ctx, 278, 44, 32, 60, st === 'running' || st === 'closing');
+  carpet(ctx, 0, 104, W, H - 104);
+}
+
+function drawScene(t) {
+  if (!S) return;
+  const st = S.room.status;
+  const office = SKIN === 'office';
+  (office ? officeBack : tavernBack)(t, st);
 
   const talkingId = st === 'running' ? S.room.turn_id : null;
   for (const [i, s] of seats.entries()) {
-    if (!s.p) { // пустой табурет
+    if (!s.p) { // пустой табурет или кресло
+      if (office) { officeChair(ctx, s.x + 4, 90); continue; }
       ctx.fillStyle = '#4a2a12'; ctx.fillRect(s.x + 4, 88, 20, 4); ctx.fillRect(s.x + 6, 92, 3, 8); ctx.fillRect(s.x + 19, 92, 3, 8);
       continue;
     }
@@ -178,21 +208,30 @@ function drawScene(t) {
     ctx.globalAlpha = 1;
     if (sleep) { ctx.fillStyle = '#c8c8e8'; const z = Math.floor(t / 500) % 3; ctx.fillRect(s.x + 22, s.y - 4 - z * 3, 3, 1); ctx.fillRect(s.x + 23, s.y - 5 - z * 3, 1, 1); }
   }
-  table(ctx, 30, 96, 260, 12);
-  for (const s of seats) if (s.p) mug(ctx, s.x + 18, 100);
-  for (const x of [36, 160, 282]) candle(ctx, x, 100, t + x, st !== 'stopped' && st !== 'lobby');
-  if (st === 'closing' || st === 'resolved' || st === 'unresolved') {
-    ctx.fillStyle = '#efe0b8'; ctx.fillRect(140, 99, 22, 6);
-    ctx.fillStyle = '#d8c08a'; ctx.fillRect(140, 99, 2, 6); ctx.fillRect(160, 99, 2, 6);
-    ctx.fillStyle = st === 'unresolved' ? '#404040' : '#c02030'; ctx.fillRect(150, 103, 4, 3);
+  const busy = st !== 'stopped' && st !== 'lobby';
+  if (office) {
+    desk(ctx, 30, 96, 260, 12);
+    for (const s of seats) if (s.p) { laptop(ctx, s.x + 2, 102, busy); coffee(ctx, s.x + 20, 101, t + s.x * 7); }
+  } else {
+    table(ctx, 30, 96, 260, 12);
+    for (const s of seats) if (s.p) mug(ctx, s.x + 18, 100);
+    for (const x of [36, 160, 282]) candle(ctx, x, 100, t + x, busy);
+  }
+  if (st === 'closing' || st === 'resolved' || st === 'unresolved') { // свиток с печатью / документ со штампом
+    ctx.fillStyle = office ? '#fbfcfd' : '#efe0b8'; ctx.fillRect(140, 99, 22, 6);
+    ctx.fillStyle = office ? '#c6ced8' : '#d8c08a';
+    if (office) for (let k = 0; k < 3; k++) ctx.fillRect(142, 100 + k * 1.5, 12, 0.5);
+    else { ctx.fillRect(140, 99, 2, 6); ctx.fillRect(160, 99, 2, 6); }
+    ctx.fillStyle = st === 'unresolved' ? '#404040' : office ? '#3a6ad0' : '#c02030'; ctx.fillRect(office ? 156 : 150, 103, 4, 3);
   }
   // путник-человек у двери, когда пишет живой человек
   const h = lastHuman();
   if (h) drawPatron(ctx, 281, 60 + Math.floor(t / 600) % 2, lookOf(h.author_name, '', true), { px: 2, mouth: Math.floor(t / 180) % 2 === 0 });
-  if (st === 'stopped') { ctx.fillStyle = 'rgba(10,6,20,0.45)'; ctx.fillRect(0, 0, W, H); }
-  if (st === 'resolved') for (let k = 0; k < 14; k++) { // искры
+  if (st === 'stopped') { ctx.fillStyle = office ? 'rgba(20,26,36,0.45)' : 'rgba(10,6,20,0.45)'; ctx.fillRect(0, 0, W, H); }
+  if (st === 'resolved') for (let k = 0; k < 14; k++) { // искры / конфетти
     const sx = (k * 53 + t / 20) % W, sy = (k * 29 + t / 35) % 96;
-    ctx.fillStyle = k % 2 ? '#f0c838' : '#fff0a0'; ctx.fillRect(Math.floor(sx), Math.floor(sy), 1, 1);
+    ctx.fillStyle = office ? ['#d04040', '#3a6ad0', '#40c060', '#f0b429'][k % 4] : k % 2 ? '#f0c838' : '#fff0a0';
+    ctx.fillRect(Math.floor(sx), Math.floor(sy), 1, office ? 1.5 : 1);
   }
 }
 
@@ -271,9 +310,9 @@ $('tab-proto').onclick = () => tab('proto');
 function renderSide() {
   const r = S.room;
   $('title').textContent = r.title;
-  document.title = `${r.title} — таверна Argo`;
+  document.title = `${r.title} — ${SKIN === 'office' ? 'офис' : 'таверна'} Argo`;
   $('status').className = `badge ${r.status}`;
-  $('status').textContent = r.status_ru + (r.round && OPEN.includes(r.status) ? ` · раунд ${Math.min(r.round, r.max_rounds)}/${r.max_rounds}` : '');
+  $('status').textContent = r.status_ru + (r.round && OPEN.includes(r.status) ? ` · раунд ${r.round}` : '');
 
   const hasAdmin = S.participants.some((p) => p.role === 'admin');
   const hasMember = S.participants.some((p) => p.role === 'member');
@@ -325,6 +364,7 @@ function renderInvite() {
       <p class="hint">2. В сессии агента-ведущего:</p><code>/mcp__argo__join ${esc(L.admin)}</code>
       <p class="hint">3. В сессиях участников:</p><code>/mcp__argo__join ${esc(L.member)}</code>
       <p class="hint">Или просто дайте агенту ссылку: «подключись к обсуждению Argo». Имя и экспертизу агент придумает сам или возьмёт из вашей просьбы.</p>
+      <p class="hint">Со <a href="https://github.com/anonyzm/argo-claude-skills" target="_blank" rel="noopener">скиллами для Claude Code</a> всё это делается простыми словами.</p>
     </details>`;
 }
 $('invite').addEventListener('click', (e) => {
