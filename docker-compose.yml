@@ -1,0 +1,24 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: argo
+      POSTGRES_PASSWORD: argo
+      POSTGRES_DB: argo
+    ports: ["5433:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "argo"]
+      interval: 2s
+      retries: 20
+  app:
+    build: .
+    environment:
+      DATABASE_URL: postgres://argo:argo@db:5432/argo
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8077}
+    ports: ["8077:8077"]
+    depends_on:
+      db: { condition: service_healthy }
+    restart: unless-stopped
+volumes:
+  pgdata:

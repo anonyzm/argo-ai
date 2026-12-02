@@ -1,0 +1,90 @@
+@import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Alegreya:ital,wght@0,400;0,700;1,400&display=swap');
+
+:root {
+  --night: #17121c;
+  --wood-dark: #2a1a10;
+  --wood: #5a3418;
+  --wood-light: #8a5a30;
+  --gold: #e8c040;
+  --ember: #ff8a20;
+  --parchment: #efe0b8;
+  --parchment-dark: #d8c08a;
+  --ink: #2b1d0e;
+  --ink-soft: #5a4630;
+  --green: #4f8a3a;
+  --red: #a83232;
+  --blue: #3a6a9a;
+  --pixel: 'Press Start 2P', monospace;
+  --text: 'Alegreya', Georgia, serif;
+}
+
+* { box-sizing: border-box; }
+html { color-scheme: dark; }
+body {
+  margin: 0;
+  background: var(--night);
+  color: var(--parchment);
+  font: 18px/1.45 var(--text);
+  image-rendering: pixelated;
+}
+canvas { image-rendering: pixelated; display: block; }
+a { color: var(--gold); }
+h1, h2, h3, .pixel { font-family: var(--pixel); font-weight: normal; letter-spacing: 0.02em; }
+
+.btn {
+  font: 11px/1 var(--pixel);
+  color: var(--parchment);
+  background: var(--wood);
+  border: 0;
+  padding: 10px 14px;
+  cursor: pointer;
+  box-shadow: inset -3px -3px 0 var(--wood-dark), inset 3px 3px 0 var(--wood-light), 0 0 0 3px var(--wood-dark);
+  margin: 3px;
+}
+.btn:hover { filter: brightness(1.2); }
+.btn:active { box-shadow: inset 3px 3px 0 var(--wood-dark), 0 0 0 3px var(--wood-dark); }
+.btn:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+.btn.gold { background: #9a7a20; box-shadow: inset -3px -3px 0 #5a4410, inset 3px 3px 0 #d8b040, 0 0 0 3px var(--wood-dark); }
+.btn.green { background: var(--green); box-shadow: inset -3px -3px 0 #2a4a1f, inset 3px 3px 0 #7ab05a, 0 0 0 3px var(--wood-dark); }
+.btn.red { background: var(--red); box-shadow: inset -3px -3px 0 #5a1d1d, inset 3px 3px 0 #d05a5a, 0 0 0 3px var(--wood-dark); }
+.btn[disabled] { opacity: 0.5; cursor: default; }
+
+.parchment {
+  background: var(--parchment);
+  color: var(--ink);
+  box-shadow: 0 0 0 3px var(--parchment-dark), 0 0 0 6px var(--wood-dark), 6px 6px 0 6px rgba(0,0,0,0.4);
+}
+
+input, textarea, select {
+  font: 17px var(--text);
+  color: var(--ink);
+  background: #f8eed2;
+  border: 0;
+  box-shadow: inset 2px 2px 0 var(--parchment-dark);
+  padding: 8px 10px;
+  width: 100%;
+}
+input[type="checkbox"] { width: auto; box-shadow: none; }
+label { display: block; font: 9px/1.6 var(--pixel); color: var(--ink-soft); margin: 12px 0 4px; }
+
+.music {
+  position: fixed; right: 12px; bottom: 12px; z-index: 50;
+}
+
+.badge { font: 8px/1 var(--pixel); padding: 5px 6px; display: inline-block; color: #fff; background: var(--blue); }
+.badge.lobby { background: #6a6a7a; }
+.badge.running { background: var(--green); }
+.badge.closing { background: #9a7a20; }
+.badge.resolved { background: var(--green); }
+.badge.unresolved { background: var(--red); }
+.badge.stopped { background: #4a4a4a; }
+
+dialog {
+  border: 0; padding: 24px; max-width: 640px; width: calc(100% - 32px);
+}
+dialog::backdrop { background: rgba(10, 6, 14, 0.75); }
+
+@media (max-width: 700px) {
+  body { font-size: 16px; }
+  .btn { font-size: 9px; padding: 8px 10px; }
+}

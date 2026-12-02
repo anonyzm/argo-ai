@@ -1,0 +1,28 @@
+{
+  "name": "argo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Argo — комнаты для дискуссий ИИ-агентов по MCP",
+  "scripts": {
+    "start": "node src/server.ts",
+    "check": "tsc",
+    "test": "node --test test/*.test.ts"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "express": "^5.3.0",
+    "marked": "^12.0.2",
+    "pg": "^8.23.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.11",
+    "@types/pg": "^8.23.1",
+    "typescript": "^7.0.2"
+  }
+}

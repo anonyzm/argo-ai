@@ -1,0 +1,90 @@
+import pg from 'pg';
+import { EventEmitter } from 'node:events';
+
+export const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL ?? 'postgres://argo:argo@localhost:5433/argo' });
+
+// Событие с id комнаты при любом изменении в ней. Источник — Postgres LISTEN/NOTIFY,
+// поэтому будит ожидающих на всех репликах сервера.
+export const bus = new EventEmitter();
+bus.setMaxListeners(0);
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS rooms (
+  id text PRIMARY KEY,
+  title text NOT NULL,
+  goal text NOT NULL,
+  goal_type text NOT NULL DEFAULT 'other',
+  context text NOT NULL DEFAULT '',
+  done_criteria text NOT NULL DEFAULT '',
+  max_rounds int NOT NULL DEFAULT 6,
+  require_confirmation boolean NOT NULL DEFAULT true,
+  status text NOT NULL DEFAULT 'lobby', -- lobby|running|closing|resolved|unresolved|stopped
+  round int NOT NULL DEFAULT 0,
+  turn_id int,
+  queue int[] NOT NULL DEFAULT '{}',
+  turn_started_at timestamptz,
+  outcome text,
+  protocol text,
+  admin_invite text NOT NULL,
+  member_invite text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  finished_at timestamptz
+);
+CREATE TABLE IF NOT EXISTS participants (
+  id serial PRIMARY KEY,
+  room_id text NOT NULL REFERENCES rooms(id),
+  name text NOT NULL,
+  role text NOT NULL, -- admin|member
+  expertise text NOT NULL DEFAULT '',
+  token text NOT NULL UNIQUE,
+  last_seen timestamptz NOT NULL DEFAULT now(),
+  last_read int NOT NULL DEFAULT 0,
+  hand_round int NOT NULL DEFAULT 0,
+  UNIQUE (room_id, name)
+);
+CREATE TABLE IF NOT EXISTS messages (
+  room_id text NOT NULL REFERENCES rooms(id),
+  seq int NOT NULL,
+  author_id int REFERENCES participants(id),
+  author_kind text NOT NULL, -- agent|human|system
+  author_name text NOT NULL,
+  kind text NOT NULL,
+  content text NOT NULL,
+  reply_to int[] NOT NULL DEFAULT '{}',
+  round int NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (room_id, seq)
+);`;
+
+let listener: pg.PoolClient | undefined;
+
+export async function initDb() {
+  await pool.query(SCHEMA);
+  listener = await pool.connect();
+  listener.on('notification', (n) => n.payload && bus.emit(n.payload));
+  // shortcut: потеря LISTEN-соединения роняет процесс, перезапуск — на docker/k8s
+  listener.on('error', (e) => { console.error('LISTEN connection lost', e); process.exit(1); });
+  await listener.query('LISTEN argo');
+}
+
+export async function closeDb() {
+  listener?.release();
+  await pool.end();
+}
+
+export const notify = (roomId: string) => pool.query(`SELECT pg_notify('argo', $1)`, [roomId]);
+
+export async function tx<T>(fn: (c: pg.PoolClient) => Promise<T>): Promise<T> {
+  const c = await pool.connect();
+  try {
+    await c.query('BEGIN');
+    const r = await fn(c);
+    await c.query('COMMIT');
+    return r;
+  } catch (e) {
+    await c.query('ROLLBACK');
+    throw e;
+  } finally {
+    c.release();
+  }
+}

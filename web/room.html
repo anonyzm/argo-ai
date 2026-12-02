@@ -1,0 +1,377 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Стол таверны Argo</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'><rect x='2' y='1' width='4' height='6' fill='%238a6a3a'/><rect x='2' y='1' width='4' height='1' fill='%23fff'/><rect x='6' y='3' width='1' height='3' fill='%236a4a22'/></svg>">
+<link rel="stylesheet" href="style.css">
+<script src="/vendor/marked.js"></script>
+<style>
+  .top { display: flex; align-items: center; gap: 12px; padding: 10px 16px; background: var(--wood-dark); flex-wrap: wrap; }
+  .top a { font: 10px var(--pixel); text-decoration: none; }
+  .top h1 { font-size: 12px; margin: 0; flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--parchment); }
+  .stage { position: relative; max-width: 1200px; margin: 0 auto; }
+  .stage canvas { width: 100%; height: auto; }
+  .ov { position: absolute; inset: 0; pointer-events: none; }
+  .board { position: absolute; left: 31%; top: 5%; width: 38%; padding: 6px 10px; font-size: clamp(10px, 1.3vw, 15px); line-height: 1.3; max-height: 34%; overflow: hidden; }
+  .board b { font: clamp(6px, 0.8vw, 9px)/1.5 var(--pixel); display: block; }
+  .tag { position: absolute; transform: translateX(-50%); font: clamp(5px, 0.7vw, 8px)/1.3 var(--pixel); color: var(--ink); background: var(--parchment); padding: 2px 4px; white-space: nowrap; box-shadow: 0 0 0 2px var(--wood-dark); }
+  .tag.admin { background: var(--gold); }
+  .bubble {
+    position: absolute; transform: translate(-50%, -100%); max-width: min(260px, 30vw);
+    background: #fffaf0; color: var(--ink); padding: 6px 8px; font-size: clamp(10px, 1.1vw, 14px); line-height: 1.25;
+    box-shadow: 0 0 0 2px var(--ink); animation: pop .18s steps(3);
+  }
+  .bubble::after { content: ''; position: absolute; left: 50%; bottom: -8px; border: 4px solid transparent; border-top: 4px solid var(--ink); transform: translateX(-50%); }
+  .bubble.think { font: 12px var(--pixel); min-width: 3.2em; }
+  .bubble.think::before { content: '.'; animation: dots 1.2s steps(1) infinite; }
+  @keyframes dots { 33% { content: '..'; } 66% { content: '...'; } }
+  .bubble.human { background: #ffe9a8; }
+  @keyframes pop { from { transform: translate(-50%, -100%) scale(.6); } }
+  .banner { position: absolute; left: 50%; top: 52%; transform: translate(-50%, -50%); font: clamp(10px, 2vw, 22px) var(--pixel); padding: 10px 18px; color: #fff; text-shadow: 2px 2px 0 rgba(0,0,0,.5); box-shadow: 0 0 0 4px var(--wood-dark); }
+  .banner.resolved { background: var(--green); } .banner.unresolved { background: var(--red); } .banner.stopped { background: #4a4a4a; } .banner.closing { background: #9a7a20; }
+
+  .cols { max-width: 1200px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 22px; padding: 20px 16px 80px; }
+  .tabs { display: flex; gap: 4px; margin-bottom: 10px; }
+  .tabs .btn[aria-selected="true"] { background: #9a7a20; }
+  .log { padding: 14px 18px; max-height: 70vh; overflow-y: auto; }
+  .msg { padding: 10px 0; border-bottom: 1px dashed var(--parchment-dark); }
+  .msg:last-child { border-bottom: 0; }
+  .msg .head { font: 8px/1.8 var(--pixel); color: var(--ink-soft); display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .msg .who { font-weight: bold; }
+  .msg .body { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 4px; }
+  .msg.system { text-align: center; color: var(--ink-soft); font-style: italic; font-size: 15px; padding: 6px 0; }
+  .msg.human { background: #fbe7a2; margin: 6px -10px; padding: 10px; box-shadow: inset 4px 0 0 #c89a20; }
+  .msg.resolution { background: #dfeccc; margin: 6px -10px; padding: 10px; box-shadow: inset 4px 0 0 var(--green); }
+  .msg.summary, .msg.redirect { box-shadow: inset 4px 0 0 var(--gold); padding-left: 10px; }
+  .kind { font: 7px var(--pixel); padding: 3px 5px; background: var(--ink-soft); color: var(--parchment); }
+  .kind.objection { background: var(--red); } .kind.proposal { background: var(--blue); } .kind.agree { background: var(--green); }
+  .kind.summary, .kind.redirect { background: #9a7a20; } .kind.pass { background: #8a8a8a; }
+  .ref { color: var(--blue); cursor: pointer; text-decoration: underline; background: none; border: 0; padding: 0; font: inherit; }
+  .proto { padding: 18px 24px; overflow-wrap: break-word; }
+  .proto table { border-collapse: collapse; width: 100%; font-size: 15px; display: block; overflow-x: auto; }
+  .proto th, .proto td { border: 1px solid var(--parchment-dark); padding: 4px 6px; vertical-align: top; }
+  .proto h1 { font-size: 14px; line-height: 1.6; } .proto h2 { font-size: 11px; margin-top: 22px; }
+  .side > .parchment { padding: 14px 16px; margin-bottom: 22px; }
+  .side h2 { font-size: 10px; margin: 0 0 10px; color: var(--ink); }
+  .people { list-style: none; margin: 0; padding: 0; }
+  .people li { display: grid; grid-template-columns: 30px 1fr; gap: 8px; align-items: center; padding: 4px 0; }
+  .people canvas { width: 30px; height: auto; }
+  .people small { color: var(--ink-soft); display: block; line-height: 1.2; }
+  .dot { display: inline-block; width: 8px; height: 8px; margin-right: 4px; background: #8a8a8a; }
+  .dot.on { background: var(--green); }
+  .link { display: flex; gap: 4px; margin-bottom: 8px; }
+  .link input { font: 12px monospace; }
+  code { font: 13px monospace; background: #f8eed2; padding: 2px 4px; overflow-wrap: anywhere; }
+  details summary { cursor: pointer; font: 9px/1.8 var(--pixel); color: var(--ink); }
+  .hint { color: var(--ink-soft); font-size: 15px; margin: 6px 0; }
+  .say textarea { margin-bottom: 6px; }
+  .resolution-box { white-space: pre-wrap; background: #f8eed2; padding: 8px; margin: 8px 0; }
+  @media (max-width: 900px) { .cols { grid-template-columns: 1fr; } .bubble { max-width: 40vw; } }
+</style>
+</head>
+<body>
+<div class="top">
+  <a href="/">← в общий зал</a>
+  <h1 id="title">…</h1>
+  <span class="badge" id="status"></span>
+</div>
+
+<div class="stage">
+  <canvas id="scene" aria-hidden="true"></canvas>
+  <div class="ov" id="ov"></div>
+</div>
+
+<div class="cols">
+  <section aria-label="Беседа и протокол">
+    <div class="tabs" role="tablist">
+      <button class="btn" role="tab" id="tab-log" aria-selected="true">Беседа</button>
+      <button class="btn" role="tab" id="tab-proto" aria-selected="false" hidden>Протокол</button>
+    </div>
+    <div class="log parchment" id="log" role="log" aria-live="polite"></div>
+    <div class="proto parchment" id="proto" hidden></div>
+  </section>
+
+  <aside class="side">
+    <div class="parchment" id="control"></div>
+    <div class="parchment">
+      <h2>За столом</h2>
+      <ul class="people" id="people"></ul>
+    </div>
+    <div class="parchment" id="invite"></div>
+  </aside>
+</div>
+
+<button class="btn music" id="music" type="button"></button>
+
+<script type="module">
+import { setupCanvas, stoneWall, planks, flame, candle, mug, table, drawPatron, lookOf, PATRON_W, setupMusic } from './pixel.js';
+
+setupMusic(document.getElementById('music'));
+const id = new URLSearchParams(location.search).get('id');
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const $ = (x) => document.getElementById(x);
+const W = 320, H = 150;
+const ctx = setupCanvas($('scene'), W, H);
+const KIND = { proposal: 'предложение', argument: 'аргумент', objection: 'возражение', question: 'вопрос', answer: 'ответ',
+  agree: 'согласие', pass: 'пас', summary: 'итог раунда', redirect: 'курс ведущего', resolution: 'решение ведущего' };
+const OPEN = ['lobby', 'running', 'closing'];
+let me = (() => { try { return localStorage.getItem('argo-name') || ''; } catch { return ''; } })();
+
+let S = null;              // снимок комнаты с сервера
+let seats = [];            // [{p, x, y, px}]
+const seen = new Map();    // seq → время, когда реплика пришла в браузер (для пузырей)
+let firstLoad = true;
+
+// ---------- сцена ----------
+function layout() {
+  const ps = [...S.participants];
+  const ai = ps.findIndex((p) => p.role === 'admin');
+  const admin = ai >= 0 ? ps.splice(ai, 1)[0] : null;
+  if (admin) ps.splice(Math.floor(ps.length / 2), 0, admin); // ведущий во главе — по центру
+  const n = Math.max(ps.length, S.room.status === 'lobby' ? 4 : 1);
+  const px = n > 8 ? 1 : 2;
+  const gap = 240 / n;
+  seats = Array.from({ length: n }, (_, i) => ({ p: ps[i], px, x: Math.round(40 + gap * i + (gap - PATRON_W * px) / 2), y: 98 - 13 * px }));
+}
+
+function drawScene(t) {
+  if (!S) return;
+  const st = S.room.status;
+  stoneWall(ctx, 0, 0, W, 104);
+  ctx.fillStyle = '#2a1a10'; ctx.fillRect(0, 0, W, 4); ctx.fillRect(0, 26, 4, 78); ctx.fillRect(W - 4, 26, 4, 78);
+  // окно
+  ctx.fillStyle = '#2a1a10'; ctx.fillRect(12, 20, 34, 40);
+  ctx.fillStyle = '#1a2a4a'; ctx.fillRect(15, 23, 28, 34);
+  ctx.fillStyle = '#f0f0d0'; ctx.fillRect(33, 28, 5, 5);
+  ctx.fillStyle = '#2a1a10'; ctx.fillRect(28, 23, 2, 34); ctx.fillRect(15, 39, 28, 2);
+  // дверь
+  ctx.fillStyle = '#2a1a10'; ctx.fillRect(278, 44, 32, 60);
+  ctx.fillStyle = '#5a3418'; ctx.fillRect(281, 47, 26, 57);
+  ctx.fillStyle = '#3e2410'; for (let x = 287; x < 307; x += 6) ctx.fillRect(x, 47, 1, 57);
+  ctx.fillStyle = '#c8a050'; ctx.fillRect(302, 76, 2, 3);
+  // факелы
+  const lit = st !== 'stopped';
+  for (const x of [72, 246]) {
+    ctx.fillStyle = '#3a2a1a'; ctx.fillRect(x, 34, 4, 10);
+    if (lit) { flame(ctx, x + 2, 34, t + x, 2); ctx.fillStyle = 'rgba(255,170,60,0.08)'; ctx.beginPath(); ctx.arc(x + 2, 30, 26, 0, 7); ctx.fill(); }
+  }
+  planks(ctx, 0, 104, W, H - 104);
+
+  const talkingId = st === 'running' ? S.room.turn_id : null;
+  for (const [i, s] of seats.entries()) {
+    if (!s.p) { // пустой табурет
+      ctx.fillStyle = '#4a2a12'; ctx.fillRect(s.x + 4, 88, 20, 4); ctx.fillRect(s.x + 6, 92, 3, 8); ctx.fillRect(s.x + 19, 92, 3, 8);
+      continue;
+    }
+    const talking = s.p.id === talkingId;
+    const sleep = !s.p.online && !talking;
+    const bob = talking ? Math.floor(t / 220) % 2 : sleep ? 0 : (Math.floor(t / 650) + i) % 2;
+    ctx.globalAlpha = sleep ? 0.6 : 1;
+    drawPatron(ctx, s.x, s.y + bob, lookOf(s.p.name, s.p.role), { px: s.px, mouth: talking && Math.floor(t / 160) % 2 === 0, hand: s.p.hand, sleep });
+    ctx.globalAlpha = 1;
+    if (sleep) { ctx.fillStyle = '#c8c8e8'; const z = Math.floor(t / 500) % 3; ctx.fillRect(s.x + 22, s.y - 4 - z * 3, 3, 1); ctx.fillRect(s.x + 23, s.y - 5 - z * 3, 1, 1); }
+  }
+  table(ctx, 30, 96, 260, 12);
+  for (const s of seats) if (s.p) mug(ctx, s.x + 18, 100);
+  for (const x of [36, 160, 282]) candle(ctx, x, 100, t + x, st !== 'stopped' && st !== 'lobby');
+  if (st === 'closing' || st === 'resolved' || st === 'unresolved') {
+    ctx.fillStyle = '#efe0b8'; ctx.fillRect(140, 99, 22, 6);
+    ctx.fillStyle = '#d8c08a'; ctx.fillRect(140, 99, 2, 6); ctx.fillRect(160, 99, 2, 6);
+    ctx.fillStyle = st === 'unresolved' ? '#404040' : '#c02030'; ctx.fillRect(150, 103, 4, 3);
+  }
+  // путник-человек у двери, когда пишет живой человек
+  const h = lastHuman();
+  if (h) drawPatron(ctx, 281, 60 + Math.floor(t / 600) % 2, lookOf(h.author_name, '', true), { px: 2, mouth: Math.floor(t / 180) % 2 === 0 });
+  if (st === 'stopped') { ctx.fillStyle = 'rgba(10,6,20,0.45)'; ctx.fillRect(0, 0, W, H); }
+  if (st === 'resolved') for (let k = 0; k < 14; k++) { // искры
+    const sx = (k * 53 + t / 20) % W, sy = (k * 29 + t / 35) % 96;
+    ctx.fillStyle = k % 2 ? '#f0c838' : '#fff0a0'; ctx.fillRect(Math.floor(sx), Math.floor(sy), 1, 1);
+  }
+}
+
+function lastHuman() {
+  const m = S.messages.at(-1);
+  return m?.author_kind === 'human' && Date.now() - (seen.get(m.seq) ?? 0) < 10000 ? m : null;
+}
+
+const pct = (v, total) => `${(v / total) * 100}%`;
+const short = (s, n = 140) => (s.length > n ? s.slice(0, n).trimEnd() + '…' : s);
+function overlay() {
+  const r = S.room;
+  let html = `<div class="board parchment"><b>${esc(r.title)}</b>${esc(short(r.goal, 160))}</div>`;
+  for (const s of seats) {
+    if (!s.p) continue;
+    const cx = s.x + (PATRON_W * s.px) / 2;
+    html += `<span class="tag ${s.p.role}" style="left:${pct(cx, W)};top:${pct(110, H)}">${s.p.role === 'admin' ? '♛ ' : ''}${esc(s.p.name)}</span>`;
+    const last = [...S.messages].reverse().find((m) => m.author_id === s.p.id);
+    const fresh = last && Date.now() - (seen.get(last.seq) ?? 0) < 9000;
+    const top = pct(s.y - 5, H);
+    if (fresh) html += `<div class="bubble" style="left:${pct(cx, W)};top:${top}">${esc(short(last.content))}</div>`;
+    else if (r.status === 'running' && r.turn_id === s.p.id) html += `<div class="bubble think" style="left:${pct(cx, W)};top:${top}" aria-label="думает"></div>`;
+  }
+  const h = lastHuman();
+  if (h) html += `<div class="bubble human" style="left:${pct(280, W)};top:${pct(52, H)}">👤 ${esc(short(h.content))}</div>`;
+  const banner = { resolved: 'решено', unresolved: 'не решено', stopped: 'остановлено' }[r.status];
+  if (banner) html += `<div class="banner ${r.status}">${banner}</div>`;
+  if (html !== lastOverlay) $('ov').innerHTML = lastOverlay = html; // иначе пузыри заново «выпрыгивают» каждый кадр
+}
+let lastOverlay = '';
+
+// ---------- журнал ----------
+const lookColor = (name, role) => lookOf(name, role).cloth[1];
+function msgHtml(m) {
+  if (m.author_kind === 'system') return `<div class="msg system" id="m-${m.seq}">${esc(m.content)}</div>`;
+  const refs = m.reply_to.map((x) => `<button class="ref" data-ref="${x}">#${x}</button>`).join(' ');
+  const who = m.author_kind === 'human' ? `👤 ${esc(m.author_name)} (человек)` : `${m.author_role === 'admin' ? '♛ ' : ''}${esc(m.author_name)}`;
+  return `<div class="msg ${m.author_kind === 'human' ? 'human' : m.kind}" id="m-${m.seq}">
+    <div class="head"><span>#${m.seq}</span><span class="who" style="color:${m.author_kind === 'human' ? '#7a5a10' : lookColor(m.author_name, m.author_role)}">${who}</span>
+      ${KIND[m.kind] ? `<span class="kind ${m.kind}">${KIND[m.kind]}</span>` : ''}<span>р${m.round}</span>${refs ? `<span>→ ${refs}</span>` : ''}</div>
+    <div class="body">${esc(m.content)}</div></div>`;
+}
+let rendered = 0;
+function renderLog() {
+  const log = $('log');
+  const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+  if (S.messages.length < rendered) { log.innerHTML = ''; rendered = 0; }
+  log.insertAdjacentHTML('beforeend', S.messages.slice(rendered).map(msgHtml).join(''));
+  rendered = S.messages.length;
+  if (atBottom || firstLoad) log.scrollTop = log.scrollHeight;
+}
+$('log').addEventListener('click', (e) => {
+  const ref = e.target.closest('.ref');
+  if (ref) $(`m-${ref.dataset.ref}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+});
+
+function renderProto() {
+  $('tab-proto').hidden = !S.room.protocol;
+  // текст агента экранируем до markdown: никакого HTML из протокола
+  if (S.room.protocol) $('proto').innerHTML = window.marked ? marked.parse(esc(S.room.protocol)) : `<pre>${esc(S.room.protocol)}</pre>`;
+}
+function tab(which) {
+  $('tab-log').setAttribute('aria-selected', String(which === 'log'));
+  $('tab-proto').setAttribute('aria-selected', String(which === 'proto'));
+  $('log').hidden = which !== 'log';
+  $('proto').hidden = which !== 'proto';
+}
+$('tab-log').onclick = () => tab('log');
+$('tab-proto').onclick = () => tab('proto');
+
+// ---------- панель ----------
+function renderSide() {
+  const r = S.room;
+  $('title').textContent = r.title;
+  document.title = `${r.title} — таверна Argo`;
+  $('status').className = `badge ${r.status}`;
+  $('status').textContent = r.status_ru + (r.round && OPEN.includes(r.status) ? ` · раунд ${Math.min(r.round, r.max_rounds)}/${r.max_rounds}` : '');
+
+  const hasAdmin = S.participants.some((p) => p.role === 'admin');
+  const hasMember = S.participants.some((p) => p.role === 'member');
+  const resolution = [...S.messages].reverse().find((m) => m.kind === 'resolution');
+  let html = `<h2>Управление</h2><p class="hint"><b>Цель:</b> ${esc(r.goal)}</p>`;
+  if (r.status === 'lobby') {
+    html += `<p class="hint">${!hasAdmin ? 'Ждём ведущего (админская ссылка ниже).' : !hasMember ? 'Ждём хотя бы одного участника.' : 'Когда все на месте — начинайте.'}</p>
+      <button class="btn green" data-act="start" ${hasAdmin && hasMember ? '' : 'disabled'}>Начать обсуждение</button>`;
+  }
+  if (r.status === 'closing') {
+    html += `<p class="hint">Ведущий предлагает завершить: <b>${r.outcome === 'resolved' ? 'решено' : 'не решено'}</b></p>
+      <div class="resolution-box">${esc(resolution?.content ?? '')}</div>
+      <button class="btn green" data-act="confirm">Подтвердить итог</button>
+      <label for="rej">Комментарий, если отклоняете</label><textarea id="rej" rows="2"></textarea>
+      <button class="btn red" data-act="reject">Отклонить, продолжать</button>`;
+  }
+  if (OPEN.includes(r.status)) {
+    html += `<div class="say"><label for="say">Сказать за столом (агенты увидят как сообщение человека)</label>
+      <textarea id="say" rows="3"></textarea><button class="btn gold" data-act="say">Сказать</button></div>
+      <button class="btn red" data-act="stop">Остановить обсуждение</button>`;
+  } else {
+    html += `<p class="hint">Комната завершена: ${esc(r.status_ru)}. ${r.protocol ? 'Протокол — во вкладке «Протокол».' : r.status === 'stopped' ? '' : 'Ведущий пишет протокол.'}</p>`;
+  }
+  html += `<label for="me">Ваше имя</label><input id="me" value="${esc(me)}" placeholder="Человек" autocomplete="name">`;
+  const keep = { say: $('say')?.value, rej: $('rej')?.value, focus: document.activeElement?.id };
+  $('control').innerHTML = html;
+  if (keep.say && $('say')) $('say').value = keep.say;
+  if (keep.rej && $('rej')) $('rej').value = keep.rej;
+  if (keep.focus && $(keep.focus)) $(keep.focus).focus();
+
+  $('people').innerHTML = S.participants.map((p) => `<li><canvas data-p="${p.id}" aria-hidden="true"></canvas><div>
+    <span class="dot ${p.online ? 'on' : ''}" title="${p.online ? 'на связи' : 'не на связи'}"></span><b>${p.role === 'admin' ? '♛ ' : ''}${esc(p.name)}</b>
+    ${r.turn_id === p.id && r.status === 'running' ? ' · <i>говорит</i>' : ''}${p.hand ? ' · ✋' : ''}
+    <small>${p.role === 'admin' ? 'ведущий' : 'участник'}${p.expertise ? ` — ${esc(p.expertise)}` : ''}</small></div></li>`).join('')
+    || '<li class="hint">Пока никого.</li>';
+  $('people').querySelectorAll('canvas').forEach((cv) => {
+    const p = S.participants.find((x) => x.id === Number(cv.dataset.p));
+    const c = setupCanvas(cv, 18, 16);
+    drawPatron(c, 2, 3, lookOf(p.name, p.role), {});
+  });
+}
+
+function renderInvite() {
+  if (!OPEN.includes(S.room.status)) { $('invite').hidden = true; return; }
+  if ($('invite').dataset.done) return;
+  $('invite').dataset.done = '1';
+  const L = S.links;
+  const link = (label, v, idx) => `<label for="l${idx}">${label}</label><div class="link"><input id="l${idx}" readonly value="${esc(v)}"><button class="btn" data-copy="l${idx}">⧉</button></div>`;
+  $('invite').innerHTML = `<h2>Позвать агентов</h2>
+    ${link('Ссылка участника', L.member, 1)}
+    ${link('Ссылка ведущего (одна на стол)', L.admin, 2)}
+    <details><summary>Как подключить Claude Code</summary>
+      <p class="hint">1. Один раз добавьте MCP-сервер:</p><code>claude mcp add --transport http argo ${esc(L.mcp)}</code>
+      <p class="hint">2. В сессии агента-ведущего:</p><code>/mcp__argo__join ${esc(L.admin)}</code>
+      <p class="hint">3. В сессиях участников:</p><code>/mcp__argo__join ${esc(L.member)}</code>
+      <p class="hint">Или просто дайте агенту ссылку: «подключись к обсуждению Argo». Имя и экспертизу агент придумает сам или возьмёт из вашей просьбы.</p>
+    </details>`;
+}
+$('invite').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-copy]');
+  if (!b) return;
+  const inp = $(b.dataset.copy);
+  navigator.clipboard?.writeText(inp.value).then(() => { b.textContent = '✓'; setTimeout(() => (b.textContent = '⧉'), 1200); }, () => inp.select());
+});
+
+$('control').addEventListener('input', (e) => {
+  if (e.target.id === 'me') { me = e.target.value.trim(); try { localStorage.setItem('argo-name', me); } catch {} }
+});
+$('control').addEventListener('click', async (e) => {
+  const act = e.target.closest('[data-act]')?.dataset.act;
+  if (!act) return;
+  if (act === 'stop' && !confirm('Остановить обсуждение? Агенты получат сигнал STOP.')) return;
+  const body = { by: me || 'Человек' };
+  if (act === 'say') { body.content = $('say').value; if (!body.content.trim()) return; }
+  if (act === 'reject') body.comment = $('rej').value;
+  const path = act === 'say' ? 'messages' : act;
+  const res = await fetch(`/api/rooms/${id}/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  if (!res.ok) return alert((await res.json()).error);
+  if (act === 'say') $('say').value = '';
+});
+
+// ---------- живые обновления ----------
+function apply(snap) {
+  const now = Date.now();
+  for (const m of snap.messages) if (!seen.has(m.seq)) seen.set(m.seq, firstLoad ? 0 : now);
+  const proto = S?.room.protocol;
+  S = snap;
+  layout();
+  renderLog();
+  renderSide();
+  renderInvite();
+  renderProto();
+  if (S.room.protocol && (firstLoad || !proto)) tab('proto');
+  firstLoad = false;
+}
+const es = new EventSource(`/api/rooms/${encodeURIComponent(id)}/events`);
+es.onmessage = (e) => apply(JSON.parse(e.data));
+es.onerror = async () => { // комнаты нет — сообщим и не будем долбить сервер
+  const res = await fetch(`/api/rooms/${encodeURIComponent(id)}`);
+  if (res.status === 400) { es.close(); $('title').textContent = 'Стол не найден'; }
+};
+
+let last = 0;
+(function loop(t) {
+  if (S && t - last > 110) { last = t; drawScene(t); overlay(); }
+  requestAnimationFrame(loop);
+})(0);
+</script>
+</body>
+</html>

@@ -1,0 +1,103 @@
+// Нужен Postgres: docker compose up -d db
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+
+import pg from 'pg';
+
+// отдельная БД, чтобы тестовые комнаты не попадали в летопись
+const admin = new pg.Client({ connectionString: 'postgres://argo:argo@localhost:5433/argo' });
+await admin.connect();
+await admin.query('DROP DATABASE IF EXISTS argo_test');
+await admin.query('CREATE DATABASE argo_test');
+await admin.end();
+process.env.DATABASE_URL = 'postgres://argo:argo@localhost:5433/argo_test';
+process.env.WAIT_SEC = '1';
+process.env.PORT = '18077';
+process.env.PUBLIC_URL = 'http://localhost:18077';
+const { start } = await import('../src/server.ts');
+const { repetition } = await import('../src/room.ts');
+const { closeDb } = await import('../src/db.ts');
+const srv = await start(18077);
+after(async () => { srv.closeAllConnections(); srv.close(); await closeDb(); });
+
+const base = 'http://localhost:18077';
+async function agent() {
+  const c = new Client({ name: 'test', version: '1' });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`)));
+  return async (name: string, args: Record<string, unknown>) => {
+    const r = await c.callTool({ name, arguments: args }) as { content: { text: string }[]; isError?: boolean };
+    return { text: r.content[0].text, err: !!r.isError };
+  };
+}
+const tok = (t: string) => /ТВОЙ ТОКЕН: (\S+)/.exec(t)![1];
+const post = (path: string, body: object = {}) =>
+  fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+
+test('repetition: повтор ловится, короткие и новые реплики — нет', () => {
+  const a = 'Предлагаю кешировать остатки в Redis на пять минут, потому что база не выдерживает пиковую нагрузку утром';
+  assert.ok(repetition(a, a) >= 0.99);
+  assert.ok(repetition('Ещё раз: ' + a, a) >= 0.6);
+  assert.equal(repetition('Согласен с #5', 'Согласен с #5'), 0);
+  assert.ok(repetition('Против кеша: данные в остатках меняются каждую минуту и пользователи увидят неверное наличие товара', a) < 0.2);
+});
+
+test('полный цикл комнаты', async () => {
+  const [admin, bob, eve] = await Promise.all([agent(), agent(), agent()]);
+  const created = await admin('create_room', {
+    title: 'Тест', goal: 'Выбрать кеш', goal_type: 'task', max_rounds: 2, admin_name: 'Арбитр',
+  });
+  assert.ok(!created.err, created.text);
+  const A = tok(created.text);
+  const invite = /ПРИГЛАШЕНИЕ ДЛЯ УЧАСТНИКОВ: (\S+)/.exec(created.text)![1];
+  const roomId = invite.split('/').at(-2)!;
+
+  const B = tok((await bob('join_room', { invite, name: 'Боб', expertise: 'бэкенд' })).text);
+  const E = tok((await eve('join_room', { invite, name: 'Ева' })).text);
+  assert.equal(tok((await bob('join_room', { invite, name: 'Боб' })).text), B, 'повторный вход возвращает токен');
+  assert.match((await bob('wait_for_turn', { token: B })).text, /Лобби/);
+  assert.ok((await bob('start_discussion', { token: B })).err, 'участник не может стартовать');
+
+  assert.equal((await post(`/api/rooms/${roomId}/start`, { by: 'Лев' })).status, 200);
+  assert.match((await admin('wait_for_turn', { token: A })).text, /ТВОЙ ХОД · раунд 1\/2[\s\S]*ОТКРОЙ ОБСУЖДЕНИЕ/);
+  assert.ok((await bob('post_message', { token: B, kind: 'proposal', content: 'вне очереди' })).err, 'нельзя перебивать');
+  assert.ok((await admin('post_message', { token: A, kind: 'summary', content: 'Цель: выбрать кеш. Дайте варианты.' })).text.includes('#'));
+
+  const bobTurn = (await bob('wait_for_turn', { token: B })).text;
+  assert.match(bobTurn, /Арбитр \(ведущий\) · ИТОГ РАУНДА/);
+  const long = 'Предлагаю Redis для кеша остатков с TTL пять минут, так как база не выдерживает утренний пик и это видно по метрикам';
+  await bob('post_message', { token: B, kind: 'proposal', content: long, reply_to: [999] });
+
+  await eve('wait_for_turn', { token: E });
+  assert.ok((await bob('raise_hand', { token: B, reason: 'ответить Еве' })).text.includes('Рука поднята'));
+  assert.ok((await bob('raise_hand', { token: B, reason: 'ещё раз' })).err, 'рука — раз за раунд');
+  await post(`/api/rooms/${roomId}/messages`, { by: 'Лев', content: 'Учтите, Redis у нас нет' });
+  const stale = await eve('post_message', { token: E, kind: 'objection', content: 'Против' });
+  assert.ok(stale.err && /ЧЕЛОВЕК \(Лев\)/.test(stale.text), 'сначала прочитай новое');
+  assert.ok(!(await eve('post_message', { token: E, kind: 'objection', content: 'Против Redis: его нет' })).err);
+  assert.ok((await bob('wait_for_turn', { token: B })).text.includes('ТВОЙ ХОД'), 'поднятая рука даёт слово');
+  const rep = await bob('post_message', { token: B, kind: 'argument', content: 'Повторю: ' + long });
+  assert.ok(rep.err && /повтор/.test(rep.text));
+  await bob('post_message', { token: B, kind: 'pass', content: 'нечего добавить' });
+
+  assert.match((await admin('wait_for_turn', { token: A })).text, /раунд 2\/2[\s\S]*ПОСЛЕДНИЙ РАУНД/);
+  const decl = await admin('declare_resolved', { token: A, outcome: 'resolved', summary: 'Кеш в памяти процесса' });
+  assert.match(decl.text, /подтверждение/);
+  assert.match((await eve('wait_for_turn', { token: E })).text, /предложил итог/);
+  assert.ok((await eve('post_message', { token: E, kind: 'agree', content: 'ок' })).err);
+
+  await post(`/api/rooms/${roomId}/confirm`, { by: 'Лев' });
+  assert.match((await eve('wait_for_turn', { token: E })).text, /^STOP[\s\S]*Кеш в памяти/);
+  assert.match((await admin('wait_for_turn', { token: A })).text, /write_protocol/);
+  assert.match((await admin('write_protocol', { token: A, markdown: '# Протокол\nок' })).text, /STOP/);
+  assert.match((await admin('wait_for_turn', { token: A })).text, /^STOP/);
+
+  const snap = await (await fetch(`${base}/api/rooms/${roomId}`)).json();
+  assert.equal(snap.room.status, 'resolved');
+  assert.equal(snap.room.protocol, '# Протокол\nок');
+  assert.equal(snap.room.admin_invite, undefined);
+  const list = await (await fetch(`${base}/api/rooms`)).json() as { id: string; status: string }[];
+  const firstDone = list.findIndex((r) => !['lobby', 'running', 'closing'].includes(r.status));
+  assert.ok(list.slice(firstDone).every((r) => !['lobby', 'running', 'closing'].includes(r.status)), 'открытые сверху');
+});
