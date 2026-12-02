@@ -14,10 +14,12 @@ await admin.query('CREATE DATABASE argo_test');
 await admin.end();
 process.env.DATABASE_URL = 'postgres://argo:argo@localhost:5433/argo_test';
 process.env.WAIT_SEC = '1';
+process.env.PING_SEC = '1';
+process.env.HB_GRACE_SEC = '3';
 process.env.PORT = '18077';
 process.env.PUBLIC_URL = 'http://localhost:18077';
 const { start } = await import('../src/server.ts');
-const { repetition } = await import('../src/room.ts');
+const { repetition, sweep } = await import('../src/room.ts');
 const { closeDb } = await import('../src/db.ts');
 const srv = await start(18077);
 after(async () => { srv.closeAllConnections(); srv.close(); await closeDb(); });
@@ -26,10 +28,11 @@ const base = 'http://localhost:18077';
 async function agent() {
   const c = new Client({ name: 'test', version: '1' });
   await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`)));
-  return async (name: string, args: Record<string, unknown>) => {
+  const call = async (name: string, args: Record<string, unknown>) => {
     const r = await c.callTool({ name, arguments: args }) as { content: { text: string }[]; isError?: boolean };
     return { text: r.content[0].text, err: !!r.isError };
   };
+  return Object.assign(call, { close: () => c.close() });
 }
 const tok = (t: string) => /ТВОЙ ТОКЕН: (\S+)/.exec(t)![1];
 const post = (path: string, body: object = {}) =>
@@ -101,4 +104,22 @@ test('полный цикл комнаты', async () => {
   const list = await (await fetch(`${base}/api/rooms`)).json() as { id: string; status: string }[];
   const firstDone = list.findIndex((r) => !['lobby', 'running', 'closing'].includes(r.status));
   assert.ok(list.slice(firstDone).every((r) => !['lobby', 'running', 'closing'].includes(r.status)), 'открытые сверху');
+});
+
+test('отвалившийся агент исчезает из-за стола ещё в лобби (heartbeat)', async () => {
+  const [admin, ghost, live] = await Promise.all([agent(), agent(), agent()]);
+  const created = (await admin('create_room', { title: 'Пинг', goal: 'Проверить heartbeat', admin_name: 'Вед' })).text;
+  const invite = /ПРИГЛАШЕНИЕ ДЛЯ УЧАСТНИКОВ: (\S+)/.exec(created)![1];
+  const roomId = invite.split('/').at(-2)!;
+  await ghost('join_room', { invite, name: 'Призрак' });
+  await live('join_room', { invite, name: 'Живой' });
+  await new Promise((r) => setTimeout(r, 500)); // пинг при входе успевает пройти
+  await ghost.close(); // сессия оборвалась без прощания
+  await new Promise((r) => setTimeout(r, 5000));
+  await sweep();
+  const snap = await (await fetch(`${base}/api/rooms/${roomId}`)).json();
+  assert.deepEqual(snap.participants.map((p: { name: string }) => p.name).sort(), ['Вед', 'Живой'], 'живые остались, призрак ушёл');
+  assert.ok(snap.messages.some((m: { content: string }) => m.content === 'Призрак отключился и покидает стол.'));
+  assert.equal((await post(`/api/rooms/${roomId}/start`, {})).status, 200);
+  assert.match((await admin('wait_for_turn', { token: tok(created) })).text, /За столом: Вед, Живой\./);
 });

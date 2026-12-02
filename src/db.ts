@@ -54,7 +54,9 @@ CREATE TABLE IF NOT EXISTS messages (
   round int NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (room_id, seq)
-);`;
+);
+ALTER TABLE participants ADD COLUMN IF NOT EXISTS left_at timestamptz;
+ALTER TABLE participants ADD COLUMN IF NOT EXISTS hb_at timestamptz;`;
 
 let listener: pg.PoolClient | undefined;
 

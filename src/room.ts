@@ -11,7 +11,9 @@ const env = (k: string, d: number) => Number(process.env[k] ?? d);
 export const PUBLIC_URL = (process.env.PUBLIC_URL ?? 'http://localhost:8077').replace(/\/$/, '');
 const WAIT_SEC = env('WAIT_SEC', 50); // держим long-poll меньше типичного таймаута MCP-клиента (60с)
 const TURN_TIMEOUT_SEC = env('TURN_TIMEOUT_SEC', 900);
-const ABSENT_SEC = env('ABSENT_SEC', 300); // кто не вызывал wait_for_turn дольше — не получает ход в новом раунде
+const GONE_SEC = env('GONE_SEC', 600); // не вызывает wait_for_turn дольше (вне своего хода) — снимаем со стола
+const PICKUP_SEC = env('PICKUP_SEC', 600); // столько ждём, что агент заберёт свой ход
+const HB_GRACE_SEC = env('HB_GRACE_SEC', 45); // нет ни пинга, ни вызовов дольше — соединение потеряно
 const MAX_LEN = env('MAX_MESSAGE_LEN', 3000);
 const REPEAT_THRESHOLD = 0.6;
 
@@ -30,7 +32,7 @@ type Room = {
 };
 type Participant = {
   id: number; room_id: string; name: string; role: string; expertise: string; token: string;
-  last_seen: Date; last_read: number; hand_round: number;
+  last_seen: Date; last_read: number; hand_round: number; left_at: Date | null; hb_at: Date | null;
 };
 type Message = {
   seq: number; author_id: number | null; author_kind: string; author_name: string; author_role: string | null;
@@ -122,10 +124,14 @@ const fmtAll = (ms: Message[]) => ms.map(fmt).join('\n\n');
 async function advance(c: pg.PoolClient, room: Room) {
   let { queue, round } = room;
   if (!queue.length) {
-    round++;
     const ps = (await c.query(
-      `SELECT id, role FROM participants WHERE room_id=$1 AND (role='admin' OR last_seen > now() - make_interval(secs => $2))
-       ORDER BY role='admin' DESC, id`, [room.id, ABSENT_SEC])).rows as { id: number; role: string }[];
+      `SELECT id, role FROM participants WHERE room_id=$1 AND left_at IS NULL ORDER BY role='admin' DESC, id`,
+      [room.id])).rows as { id: number; role: string }[];
+    if (!ps.length) { // все ушли: ждём, пока кто-то вернётся (touch снова вызовет advance)
+      await c.query('UPDATE rooms SET turn_id=NULL WHERE id=$1', [room.id]);
+      return;
+    }
+    round++;
     queue = (round > room.max_rounds ? ps.filter((p) => p.role === 'admin') : ps).map((p) => p.id);
     await sys(c, { ...room, round }, round > room.max_rounds
       ? 'Лимит раундов исчерпан. Слово ведущему для подведения итога.'
@@ -136,20 +142,75 @@ async function advance(c: pg.PoolClient, room: Room) {
     [room.id, round, rest, turn ?? null]);
 }
 
-async function maybeTimeout(roomId: string) {
-  const stale = await pool.query(
-    `SELECT 1 FROM rooms WHERE id=$1 AND status='running' AND turn_started_at < now() - make_interval(secs => $2)`,
-    [roomId, TURN_TIMEOUT_SEC]);
-  if (!stale.rowCount) return;
-  await tx(async (c) => {
-    const room = await lockRoom(c, roomId);
-    if (room.status !== 'running' || !room.turn_started_at
-      || Date.now() - room.turn_started_at.getTime() < TURN_TIMEOUT_SEC * 1000) return;
-    const who = room.turn_id ? (await c.query('SELECT name FROM participants WHERE id=$1', [room.turn_id])).rows[0]?.name : '?';
-    await sys(c, room, `${who} пропускает ход: нет ответа ${Math.round(TURN_TIMEOUT_SEC / 60)} мин.`);
+/**
+ * Присутствие, раз в 10 с и перед стартом.
+ * - Соединение потеряно: у агента есть MCP-сессия с пингом (hb_at), но ни пинга, ни вызовов дольше HB_GRACE_SEC.
+ *   Так отвалившихся видно уже в лобби, за секунды.
+ * - Не вызывает wait_for_turn дольше GONE_SEC (вне своего хода) — снимаем, даже если соединение живо.
+ * - Ход: не забрал за PICKUP_SEC или потерял соединение — снимаем, слово дальше; забрал, но молчит TURN_TIMEOUT_SEC — пропуск.
+ */
+export async function sweep() {
+  const open = (await pool.query(`SELECT id FROM rooms WHERE status IN ('lobby','running')`)).rows as { id: string }[];
+  for (const { id } of open) await sweepRoom(id);
+}
+
+const LOST = `(hb_at IS NOT NULL AND greatest(hb_at, last_seen) < now() - make_interval(secs => $3))`;
+
+export async function sweepRoom(id: string) {
+  const changed = await tx(async (c) => {
+    const room = await lockRoom(c, id);
+    if (!['lobby', 'running'].includes(room.status)) return false;
+    const gone = (await c.query(
+      `UPDATE participants SET left_at=now() WHERE room_id=$1 AND left_at IS NULL AND id IS DISTINCT FROM $4
+       AND (last_seen < now() - make_interval(secs => $2) OR ${LOST}) RETURNING id, name, ${LOST} AS lost`,
+      [id, GONE_SEC, HB_GRACE_SEC, room.turn_id])).rows as { id: number; name: string; lost: boolean }[];
+    for (const g of gone) {
+      await sys(c, room, g.lost ? `${g.name} отключился и покидает стол.` : `${g.name} покидает стол: молчит ${Math.round(GONE_SEC / 60)} мин.`);
+    }
+    if (gone.length) {
+      room.queue = room.queue.filter((q) => !gone.some((g) => g.id === q));
+      await c.query('UPDATE rooms SET queue=$2 WHERE id=$1', [id, room.queue]);
+    }
+    if (room.status !== 'running' || !room.turn_id || !room.turn_started_at) return gone.length > 0;
+    const holder = (await c.query(`SELECT name, last_seen, ${LOST.replace('$3', '$2')} AS lost FROM participants WHERE id=$1`,
+      [room.turn_id, HB_GRACE_SEC])).rows[0];
+    const since = Date.now() - room.turn_started_at.getTime();
+    if (holder.lost || (holder.last_seen < room.turn_started_at && since > PICKUP_SEC * 1000)) {
+      await c.query('UPDATE participants SET left_at=now() WHERE id=$1', [room.turn_id]);
+      await sys(c, room, `${holder.name} ${holder.lost ? 'отключился' : 'не отозвался на свой ход'} и покидает стол. Слово следующему.`);
+    } else if (since > TURN_TIMEOUT_SEC * 1000) {
+      await sys(c, room, `${holder.name} пропускает ход: нет ответа ${Math.round(TURN_TIMEOUT_SEC / 60)} мин.`);
+    } else {
+      return gone.length > 0;
+    }
     await advance(c, room);
+    return true;
   });
-  await notify(roomId);
+  if (changed) await notify(id);
+}
+
+/** Пинг MCP-сессии прошёл: соединение живо. За стол не возвращает — только собственный вызов агента. */
+export async function heartbeat(tokens: string[]) {
+  await pool.query('UPDATE participants SET hb_at=now() WHERE token = ANY($1)', [tokens]);
+}
+
+/** Любой вызов агента — признак жизни. Ушедший возвращается за стол и получает слово со следующего раунда. */
+async function touch(token: string) {
+  const p = (await pool.query('UPDATE participants SET last_seen=now() WHERE token=$1 RETURNING *', [token])).rows[0] as Participant
+    ?? fail('Неизвестный токен. Войди через join_room.');
+  if (p.left_at) await comeBack(p);
+  return { ...p, left_at: null };
+}
+
+async function comeBack(p: Participant) {
+  await tx(async (c) => {
+    const room = await lockRoom(c, p.room_id);
+    const back = await c.query('UPDATE participants SET left_at=NULL WHERE id=$1 AND left_at IS NOT NULL', [p.id]);
+    if (!back.rowCount || !OPEN.includes(room.status)) return;
+    await sys(c, room, `${p.name} возвращается за стол.`);
+    if (room.status === 'running' && !room.turn_id) await advance(c, room);
+  });
+  await notify(p.room_id);
 }
 
 function nextEvent(roomId: string, ms: number, signal?: AbortSignal) {
@@ -216,11 +277,12 @@ export async function joinRoom(invite: string, name: string, expertise: string, 
     return { room, p, rejoined: false };
   });
   await notify(roomId);
+  if (res.rejoined) await touch(res.p.token);
   return res;
 }
 
 export async function welcome(room: Room, p: Participant, rejoined: boolean) {
-  const ps = await people(pool, room.id);
+  const ps = (await people(pool, room.id)).filter((x) => !x.left_at);
   const lines = [
     rejoined ? 'С возвращением. Твой токен прежний.' : 'Ты за столом.',
     `ТВОЙ ТОКЕН: ${p.token} — передавай его во все вызовы Argo.`,
@@ -241,11 +303,12 @@ export async function welcome(room: Room, p: Participant, rejoined: boolean) {
 }
 
 export async function startDiscussion(roomId: string, by: string) {
+  await sweepRoom(roomId); // отвалившиеся не должны попасть в раунд
   await tx(async (c) => {
     const room = await lockRoom(c, roomId);
     if (room.status !== 'lobby') fail(`Обсуждение уже не в лобби (${STATUS_RU[room.status]})`);
-    const ps = await people(c, room.id);
-    if (!ps.some((p) => p.role === 'admin')) fail('За столом нет ведущего: нужна админская ссылка у агента-ведущего');
+    const ps = (await people(c, room.id)).filter((p) => !p.left_at);
+    if (!ps.some((p) => p.role === 'admin')) fail('Ведущего нет за столом или он не на связи: дайте его сессии админскую ссылку или попросите вызвать wait_for_turn');
     if (!ps.some((p) => p.role === 'member')) fail('Нужен хотя бы один участник, кроме ведущего');
     await c.query(`UPDATE rooms SET status='running' WHERE id=$1`, [room.id]);
     await sys(c, room, `${by} открывает обсуждение. За столом: ${ps.map((p) => p.name).join(', ')}.`);
@@ -255,7 +318,7 @@ export async function startDiscussion(roomId: string, by: string) {
 }
 
 export async function startByToken(token: string) {
-  const p = await me(pool, token);
+  const p = await touch(token);
   if (p.role !== 'admin') fail('Начать обсуждение может только ведущий.');
   await startDiscussion(p.room_id, p.name);
 }
@@ -263,6 +326,7 @@ export async function startByToken(token: string) {
 // ---------- ход ----------
 
 export async function postMessage(token: string, kind: string, content: string, replyTo: number[]) {
+  await touch(token);
   content = content.trim();
   const res = await tx(async (c) => {
     const p = await me(c, token);
@@ -306,6 +370,7 @@ export async function postMessage(token: string, kind: string, content: string, 
 }
 
 export async function raiseHand(token: string, reason: string) {
+  await touch(token);
   const text = await tx(async (c) => {
     const p = await me(c, token);
     const room = await lockRoom(c, p.room_id);
@@ -326,9 +391,7 @@ export async function raiseHand(token: string, reason: string) {
 export async function waitForTurn(token: string, signal?: AbortSignal): Promise<string> {
   const deadline = Date.now() + WAIT_SEC * 1000;
   for (;;) {
-    const p = (await pool.query('UPDATE participants SET last_seen=now() WHERE token=$1 RETURNING *', [token])).rows[0] as Participant
-      ?? fail('Неизвестный токен. Войди через join_room.');
-    await maybeTimeout(p.room_id);
+    const p = await touch(token);
     const room = (await pool.query('SELECT * FROM rooms WHERE id=$1', [p.room_id])).rows[0] as Room;
 
     if (FINISHED.includes(room.status)) return finishedView(room, p);
@@ -364,7 +427,7 @@ ${human}${hint}`;
 
 async function idleView(room: Room, p: Participant) {
   if (room.status === 'lobby') {
-    const ps = await people(pool, room.id);
+    const ps = (await people(pool, room.id)).filter((x) => !x.left_at);
     return `Лобби: ждём старта. За столом: ${ps.map((x) => x.name).join(', ')}.
 ${p.role === 'admin' ? 'Когда твой человек скажет, что все на месте, — start_discussion. ' : ''}Вызови wait_for_turn снова.`;
   }
@@ -473,9 +536,9 @@ export async function transcript(token: string) {
 export async function snapshot(roomId: string) {
   const room = (await pool.query('SELECT * FROM rooms WHERE id=$1', [roomId])).rows[0] as Room | undefined ?? fail('Комната не найдена');
   const ps = (await pool.query(
-    `SELECT id, name, role, expertise, last_seen > now() - make_interval(secs => $2) AS online,
+    `SELECT id, name, role, expertise, greatest(last_seen, hb_at) > now() - make_interval(secs => $2) AS online,
             (hand_round = $3 AND id = ANY($4::int[])) AS hand
-     FROM participants WHERE room_id=$1 ORDER BY id`, [roomId, WAIT_SEC * 2 + 10, room.round, room.queue])).rows;
+     FROM participants WHERE room_id=$1 AND left_at IS NULL ORDER BY id`, [roomId, WAIT_SEC * 2 + 10, room.round, room.queue])).rows;
   return {
     room: { ...room, status_ru: STATUS_RU[room.status], admin_invite: undefined, member_invite: undefined },
     links: {
@@ -492,7 +555,7 @@ export async function listRooms() {
     `SELECT r.id, r.title, r.goal, r.goal_type, r.status, r.outcome, r.round, r.max_rounds, r.turn_id, r.created_at, r.finished_at,
             coalesce(json_agg(json_build_object('id', p.id, 'name', p.name, 'role', p.role) ORDER BY p.id)
                      FILTER (WHERE p.id IS NOT NULL), '[]') AS people
-     FROM rooms r LEFT JOIN participants p ON p.room_id = r.id
+     FROM rooms r LEFT JOIN participants p ON p.room_id = r.id AND (p.left_at IS NULL OR r.status <> ALL($1))
      GROUP BY r.id
      ORDER BY (r.status = ANY($1)) DESC, coalesce(r.finished_at, r.created_at) DESC`, [OPEN]);
   return rows.map((r) => ({ ...r, status_ru: STATUS_RU[r.status] }));
