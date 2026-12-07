@@ -4,7 +4,7 @@ import type pg from 'pg';
 import { pool, bus, notify, tx } from './db.ts';
 import {
   ADMIN_KINDS, ADMIN_RULES, GOAL_TYPES, KINDS, MEMBER_KINDS, MEMBER_RULES, PROTOCOL_TEMPLATE,
-  REMINDER_MEMBER, STOP_MEMBER, adminTurnHint, roomBrief,
+  REMINDER_MEMBER, REMINDER_SOLVE, STOP_MEMBER, adminTurnHint, roomBrief,
 } from './prompts.ts';
 
 const env = (k: string, d: number) => Number(process.env[k] ?? d);
@@ -14,8 +14,9 @@ const TURN_TIMEOUT_SEC = env('TURN_TIMEOUT_SEC', 900);
 const GONE_SEC = env('GONE_SEC', 600); // не вызывает wait_for_turn дольше (вне своего хода) — снимаем со стола
 const PICKUP_SEC = env('PICKUP_SEC', 600); // столько ждём, что агент заберёт свой ход
 const HB_GRACE_SEC = env('HB_GRACE_SEC', 45); // нет ни пинга, ни вызовов дольше — соединение потеряно
-const MAX_LEN = env('MAX_MESSAGE_LEN', 3000);
+const MAX_LEN = env('MAX_MESSAGE_LEN', 6000); // в раунде 1 публикуют полное решение
 const REPEAT_THRESHOLD = 0.6;
+const REVISION_THRESHOLD = 0.95; // исправленная версия решения во многом совпадает с прежней — ловим только копию
 
 export const OPEN = ['lobby', 'running', 'closing'];
 const FINISHED = ['resolved', 'unresolved', 'stopped'];
@@ -98,13 +99,17 @@ async function addMessage(c: pg.PoolClient, roomId: string, round: number,
 const sys = (c: pg.PoolClient, room: Room, content: string) =>
   addMessage(c, room.id, room.round, { author_kind: 'system', author_name: 'Argo', kind: 'system', content });
 
-async function messages(c: pg.PoolClient | pg.Pool, roomId: string, afterSeq = 0, excludeAuthor = -1) {
+async function messages(c: pg.PoolClient | pg.Pool, roomId: string, afterSeq = 0, excludeAuthor = -1, hideMembers = false) {
   const { rows } = await c.query(
     `SELECT m.*, p.role AS author_role FROM messages m LEFT JOIN participants p ON p.id = m.author_id
-     WHERE m.room_id=$1 AND m.seq > $2 AND m.author_id IS DISTINCT FROM $3 ORDER BY m.seq`,
-    [roomId, afterSeq, excludeAuthor]);
+     WHERE m.room_id=$1 AND m.seq > $2 AND m.author_id IS DISTINCT FROM $3
+       AND NOT ($4 AND p.role IS NOT DISTINCT FROM 'member') ORDER BY m.seq`,
+    [roomId, afterSeq, excludeAuthor, hideMembers]);
   return rows as Message[];
 }
+
+/** Раунд 1 вслепую: участник решает задачу сам и не видит чужих решений, пока все не выступили. */
+const blind = (room: Room, p: Participant) => room.round === 1 && p.role === 'member';
 
 async function people(c: pg.PoolClient | pg.Pool, roomId: string) {
   return (await c.query('SELECT * FROM participants WHERE room_id=$1 ORDER BY id', [roomId])).rows as Participant[];
@@ -132,6 +137,10 @@ async function advance(c: pg.PoolClient, room: Room) {
     }
     round++;
     queue = ps.map((p) => p.id);
+    if (round === 2) { // решения раунда 1 были скрыты: показываем участникам весь раунд 1 заново
+      await c.query(`UPDATE participants SET last_read = coalesce(
+        (SELECT min(seq) - 1 FROM messages WHERE room_id=$1 AND round=1), last_read) WHERE room_id=$1 AND role='member'`, [room.id]);
+    }
     await sys(c, { ...room, round }, `Раунд ${round}`);
   }
   const [turn, ...rest] = queue;
@@ -338,7 +347,7 @@ export async function postMessage(token: string, kind: string, content: string, 
     if (!content) fail('Пустая реплика. Нечего сказать — kind=pass с причиной.');
     if (content.length > MAX_LEN) fail(`Слишком длинно (${content.length} > ${MAX_LEN} символов). Оставь главное: позицию и обоснование.`);
 
-    const unseen = await messages(c, room.id, p.last_read, p.id);
+    const unseen = await messages(c, room.id, p.last_read, p.id, blind(room, p));
     if (unseen.length) {
       await c.query('UPDATE participants SET last_read=$2 WHERE id=$1', [p.id, unseen.at(-1)!.seq]);
       return { ok: false, text: `НЕ ОПУБЛИКОВАНО: пока ты готовил реплику, появились новые сообщения. Прочитай, учти и отправь заново.\n\n${fmtAll(unseen)}` };
@@ -346,7 +355,7 @@ export async function postMessage(token: string, kind: string, content: string, 
     if (kind !== 'pass') {
       const own = (await c.query(`SELECT seq, content FROM messages WHERE room_id=$1 AND author_id=$2 AND kind<>'pass'`, [room.id, p.id])).rows;
       for (const o of own) {
-        if (repetition(content, o.content) >= REPEAT_THRESHOLD) {
+        if (repetition(content, o.content) >= (kind === 'proposal' ? REVISION_THRESHOLD : REPEAT_THRESHOLD)) {
           fail(`НЕ ОПУБЛИКОВАНО: это почти повтор твоей реплики #${o.seq}. Скажи что-то новое (факт, аргумент, вариант, ответ на чужой довод) или kind=pass.`);
         }
       }
@@ -396,7 +405,7 @@ export async function waitForTurn(token: string, signal?: AbortSignal): Promise<
 }
 
 async function turnView(room: Room, p: Participant) {
-  const fresh = await messages(pool, room.id, p.last_read, p.id);
+  const fresh = await messages(pool, room.id, p.last_read, p.id, blind(room, p));
   if (fresh.length) await pool.query('UPDATE participants SET last_read=$2 WHERE id=$1', [p.id, fresh.at(-1)!.seq]);
   const human = fresh.some((m) => m.author_kind === 'human') ? '⚠ Есть сообщение от ЧЕЛОВЕКА (👤): учти его в первую очередь.\n' : '';
   let hint: string;
@@ -408,7 +417,7 @@ async function turnView(room: Room, p: Participant) {
       ? `в раунде ${room.round - 1}: ${s.passes} пасов и ${s.agrees} согласий из ${s.total} реплик`
       : 'нет данных');
   } else {
-    hint = REMINDER_MEMBER;
+    hint = blind(room, p) ? REMINDER_SOLVE : REMINDER_MEMBER;
   }
   return `=== ТВОЙ ХОД · раунд ${room.round} · «${room.title}» ===
 Новое с твоего прошлого хода:
@@ -533,7 +542,7 @@ export async function humanMessage(roomId: string, by: string, content: string) 
 export async function transcript(token: string) {
   const p = await me(pool, token);
   const room = (await pool.query('SELECT * FROM rooms WHERE id=$1', [p.room_id])).rows[0] as Room;
-  return `${roomBrief(room, await people(pool, room.id))}\nСтатус: ${STATUS_RU[room.status]}, раунд ${room.round}\n\n${fmtAll(await messages(pool, room.id))}`;
+  return `${roomBrief(room, await people(pool, room.id))}\nСтатус: ${STATUS_RU[room.status]}, раунд ${room.round}\n\n${fmtAll(await messages(pool, room.id, 0, -1, blind(room, p)))}`;
 }
 
 // ---------- для веба ----------

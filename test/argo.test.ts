@@ -75,7 +75,9 @@ test('полный цикл комнаты', async () => {
   const long = 'Предлагаю Redis для кеша остатков с TTL пять минут, так как база не выдерживает утренний пик и это видно по метрикам';
   await bob('post_message', { token: B, kind: 'proposal', content: long, reply_to: [999] });
 
-  await eve('wait_for_turn', { token: E });
+  const eveTurn = (await eve('wait_for_turn', { token: E })).text;
+  assert.match(eveTurn, /НЕЗАВИСИМОЕ РЕШЕНИЕ/);
+  assert.ok(!eveTurn.includes('Redis') && !(await eve('get_transcript', { token: E })).text.includes('Redis'), 'раунд 1 вслепую');
   assert.ok((await bob('raise_hand', { token: B, reason: 'ответить Еве' })).text.includes('Рука поднята'));
   assert.ok((await bob('raise_hand', { token: B, reason: 'ещё раз' })).err, 'рука — раз за раунд');
   await post(`/api/rooms/${roomId}/messages`, { by: 'Лев', content: 'Учтите, Redis у нас нет' });
@@ -88,6 +90,11 @@ test('полный цикл комнаты', async () => {
   await bob('post_message', { token: B, kind: 'pass', content: 'нечего добавить' });
 
   assert.match((await admin('wait_for_turn', { token: A })).text, /ТВОЙ ХОД · раунд 2 ·[\s\S]*ОТКРОЙ РАУНД 2/);
+  await admin('post_message', { token: A, kind: 'summary', content: 'РЕШЕНИЯ: R1 Боб — Redis. Ревьюируйте.' });
+  const bob2 = (await bob('wait_for_turn', { token: B })).text;
+  assert.ok(bob2.includes('Против Redis: его нет') && !bob2.includes('Предлагаю Redis'), 'в раунде 2 видны чужие решения раунда 1, свои — нет');
+  await bob('post_message', { token: B, kind: 'agree', content: 'согласен с Евой' });
+  assert.match((await eve('wait_for_turn', { token: E })).text, /Предлагаю Redis[\s\S]*РЕШЕНИЯ: R1/);
   const decl = await admin('declare_resolved', { token: A, outcome: 'resolved', summary: 'Кеш в памяти процесса' });
   assert.match(decl.text, /confirm_outcome/);
   assert.match((await eve('wait_for_turn', { token: E })).text, /предложил итог/);
