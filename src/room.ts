@@ -4,7 +4,8 @@ import type pg from 'pg';
 import { pool, bus, notify, tx } from './db.ts';
 import {
   ADMIN_KINDS, ADMIN_RULES, GOAL_TYPES, KINDS, MEMBER_KINDS, MEMBER_RULES, PROTOCOL_TEMPLATE,
-  REMINDER_MEMBER, REMINDER_SOLVE, STOP_MEMBER, adminTurnHint, roomBrief,
+  REMINDER_COORDINATOR, REMINDER_MEMBER, REMINDER_SOLVE, REMINDER_WORKER, STOP_MEMBER,
+  TEAM_ADMIN_KINDS, TEAM_ADMIN_RULES, TEAM_MEMBER_KINDS, TEAM_MEMBER_RULES, adminTurnHint, roomBrief, teamBrief,
 } from './prompts.ts';
 
 const env = (k: string, d: number) => Number(process.env[k] ?? d);
@@ -24,9 +25,11 @@ const STATUS_RU: Record<string, string> = {
   lobby: 'сбор участников', running: 'идёт обсуждение', closing: 'ждёт подтверждения итога',
   resolved: 'решено', unresolved: 'не решено', stopped: 'остановлено человеком',
 };
+const statusRu = (r: { mode: string; status: string }) =>
+  r.mode === 'team' ? ({ running: 'команда работает', stopped: 'работа завершена' }[r.status] ?? STATUS_RU[r.status]) : STATUS_RU[r.status];
 
 type Room = {
-  id: string; title: string; goal: string; goal_type: string; context: string; done_criteria: string;
+  id: string; mode: string; title: string; goal: string; goal_type: string; context: string; done_criteria: string;
   require_confirmation: boolean; status: string; round: number; turn_id: number | null;
   queue: number[]; turn_started_at: Date | null; outcome: string | null; protocol: string | null;
   admin_invite: string; member_invite: string; created_at: Date; finished_at: Date | null;
@@ -37,7 +40,7 @@ type Participant = {
 };
 type Message = {
   seq: number; author_id: number | null; author_kind: string; author_name: string; author_role: string | null;
-  kind: string; content: string; reply_to: number[]; round: number; created_at: Date;
+  kind: string; content: string; reply_to: number[]; to_names: string[]; round: number; created_at: Date;
 };
 
 export class ArgoError extends Error {}
@@ -89,11 +92,11 @@ async function me(c: pg.PoolClient | pg.Pool, token: string) {
 }
 
 async function addMessage(c: pg.PoolClient, roomId: string, round: number,
-  m: { author_id?: number; author_kind: string; author_name: string; kind: string; content: string; reply_to?: number[] }) {
+  m: { author_id?: number; author_kind: string; author_name: string; kind: string; content: string; reply_to?: number[]; to_names?: string[] }) {
   const { rows } = await c.query(
-    `INSERT INTO messages (room_id, seq, author_id, author_kind, author_name, kind, content, reply_to, round)
-     SELECT $1, coalesce(max(seq), 0) + 1, $2, $3, $4, $5, $6, $7, $8 FROM messages WHERE room_id=$1 RETURNING seq`,
-    [roomId, m.author_id ?? null, m.author_kind, m.author_name, m.kind, m.content, m.reply_to ?? [], round]);
+    `INSERT INTO messages (room_id, seq, author_id, author_kind, author_name, kind, content, reply_to, round, to_names)
+     SELECT $1, coalesce(max(seq), 0) + 1, $2, $3, $4, $5, $6, $7, $8, $9 FROM messages WHERE room_id=$1 RETURNING seq`,
+    [roomId, m.author_id ?? null, m.author_kind, m.author_name, m.kind, m.content, m.reply_to ?? [], round, m.to_names ?? []]);
   return rows[0].seq as number;
 }
 const sys = (c: pg.PoolClient, room: Room, content: string) =>
@@ -108,6 +111,16 @@ async function messages(c: pg.PoolClient | pg.Pool, roomId: string, afterSeq = 0
   return rows as Message[];
 }
 
+/** Команда: координатору — всё новое; воркеру — поручения ему или всем, ответы и сообщения человека. */
+async function inbox(roomId: string, p: Participant) {
+  const { rows } = await pool.query(
+    `SELECT m.*, a.role AS author_role FROM messages m LEFT JOIN participants a ON a.id = m.author_id
+     WHERE m.room_id=$1 AND m.seq > $2 AND m.author_id IS DISTINCT FROM $3
+       AND ($4 OR m.author_kind='human' OR (a.role='admin' AND (m.to_names='{}' OR $5 = ANY(m.to_names))))
+     ORDER BY m.seq`, [roomId, p.last_read, p.id, p.role === 'admin', p.name]);
+  return rows as Message[];
+}
+
 /** Раунд 1 вслепую: участник решает задачу сам и не видит чужих решений, пока все не выступили. */
 const blind = (room: Room, p: Participant) => room.round === 1 && p.role === 'member';
 
@@ -119,8 +132,10 @@ export function fmt(m: Message) {
   if (m.author_kind === 'system') return `#${m.seq} ⚙ ${m.content}`;
   if (m.author_kind === 'human') return `#${m.seq} 👤 ЧЕЛОВЕК (${m.author_name}):\n${m.content}`;
   const reply = m.reply_to.length ? ` → ${m.reply_to.map((x) => `#${x}`).join(', ')}` : '';
-  const who = m.author_role === 'admin' ? `${m.author_name} (ведущий)` : m.author_name;
-  return `#${m.seq} · р${m.round} · ${who} · ${KINDS[m.kind] ?? m.kind}${reply}\n${m.content}`;
+  // реплики агентов в споре всегда из раунда ≥1, в команде раундов нет
+  const who = m.author_role === 'admin' ? `${m.author_name} (${m.round ? 'ведущий' : 'координатор'})` : m.author_name;
+  const to = m.kind === 'task' ? ` → ${m.to_names.length ? m.to_names.map((x) => `@${x}`).join(', ') : 'всем'}` : '';
+  return `#${m.seq} · ${m.round ? `р${m.round} · ` : ''}${who} · ${KINDS[m.kind] ?? m.kind}${to}${reply}\n${m.content}`;
 }
 const fmtAll = (ms: Message[]) => ms.map(fmt).join('\n\n');
 
@@ -166,10 +181,11 @@ export async function sweepRoom(id: string) {
   const changed = await tx(async (c) => {
     const room = await lockRoom(c, id);
     if (!['lobby', 'running'].includes(room.status)) return false;
+    // в команде воркер может долго работать над поручением молча — снимаем только по потере соединения
     const gone = (await c.query(
       `UPDATE participants SET left_at=now() WHERE room_id=$1 AND left_at IS NULL AND id IS DISTINCT FROM $4
-       AND (last_seen < now() - make_interval(secs => $2) OR ${LOST}) RETURNING id, name, ${LOST} AS lost`,
-      [id, GONE_SEC, HB_GRACE_SEC, room.turn_id])).rows as { id: number; name: string; lost: boolean }[];
+       AND ((NOT $5 AND last_seen < now() - make_interval(secs => $2)) OR ${LOST}) RETURNING id, name, ${LOST} AS lost`,
+      [id, GONE_SEC, HB_GRACE_SEC, room.turn_id, room.mode === 'team'])).rows as { id: number; name: string; lost: boolean }[];
     for (const g of gone) {
       await sys(c, room, g.lost ? `${g.name} отключился и покидает стол.` : `${g.name} покидает стол: молчит ${Math.round(GONE_SEC / 60)} мин.`);
     }
@@ -214,7 +230,7 @@ async function comeBack(p: Participant) {
     const back = await c.query('UPDATE participants SET left_at=NULL WHERE id=$1 AND left_at IS NOT NULL', [p.id]);
     if (!back.rowCount || !OPEN.includes(room.status)) return;
     await sys(c, room, `${p.name} возвращается за стол.`);
-    if (room.status === 'running' && !room.turn_id) await advance(c, room);
+    if (room.mode === 'debate' && room.status === 'running' && !room.turn_id) await advance(c, room);
   });
   await notify(p.room_id);
 }
@@ -235,21 +251,26 @@ function nextEvent(roomId: string, ms: number, signal?: AbortSignal) {
 
 // ---------- создание и вход ----------
 
-export async function createRoom(input: RoomInput, adminName: string, adminExpertise = '') {
+export async function createRoom(input: RoomInput, adminName: string, adminExpertise = '', mode: 'debate' | 'team' = 'debate') {
   const id = randomBytes(4).toString('hex');
+  const team = mode === 'team';
   return tx(async (c) => {
+    // команда работает сразу: воркеры подключаются по ходу, старт не нужен
     const room = (await c.query(
-      `INSERT INTO rooms (id, title, goal, goal_type, context, done_criteria, require_confirmation, admin_invite, member_invite)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
-      [id, input.title, input.goal, input.goal_type, input.context, input.done_criteria,
+      `INSERT INTO rooms (id, mode, status, title, goal, goal_type, context, done_criteria, require_confirmation, admin_invite, member_invite)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
+      [id, mode, team ? 'running' : 'lobby', input.title, input.goal, input.goal_type, input.context, input.done_criteria,
         input.require_confirmation, key(), key()])).rows[0] as Room;
-    await sys(c, room, `Стол накрыт. Цель: ${room.goal}`);
+    await sys(c, room, team ? `Команда «${room.title}» собрана.` : `Стол накрыт. Цель: ${room.goal}`);
     const admin = (await c.query(`INSERT INTO participants (room_id, name, role, expertise, token) VALUES ($1,$2,'admin',$3,$4) RETURNING *`,
       [id, adminName, adminExpertise, `argo_${key()}`])).rows[0] as Participant;
-    await sys(c, room, `${adminName} занимает место ведущего.`);
+    await sys(c, room, `${adminName} ${team ? 'координирует команду' : 'занимает место ведущего'}.`);
     return { room, admin };
   });
 }
+
+export const createTeam = (title: string, adminName: string) => createRoom(
+  { title, goal: '', goal_type: 'other', context: '', done_criteria: '', require_confirmation: false }, adminName, '', 'team');
 
 export function parseInvite(invite: string) {
   const m = invite.trim().replace(/[?#].*$/, '').match(/([\w-]+)\/([\w-]+)\/?$/);
@@ -276,7 +297,8 @@ export async function joinRoom(invite: string, name: string, expertise: string, 
     const p = (await c.query(
       `INSERT INTO participants (room_id, name, role, expertise, token) VALUES ($1,$2,$3,$4,$5) RETURNING *`,
       [room.id, name, role, expertise, `argo_${key()}`])).rows[0] as Participant;
-    await sys(c, room, `${name} ${role === 'admin' ? 'занимает место ведущего' : 'садится за стол'}${expertise ? ` (${expertise})` : ''}.`);
+    const joined = role === 'admin' ? 'занимает место ведущего' : room.mode === 'team' ? 'присоединяется к команде' : 'садится за стол';
+    await sys(c, room, `${name} ${joined}${expertise ? ` (${expertise})` : ''}.`);
     return { room, p, rejoined: false };
   });
   await notify(roomId);
@@ -286,6 +308,22 @@ export async function joinRoom(invite: string, name: string, expertise: string, 
 
 export async function welcome(room: Room, p: Participant, rejoined: boolean) {
   const ps = (await people(pool, room.id)).filter((x) => !x.left_at);
+  if (room.mode === 'team') {
+    const lines = [
+      rejoined ? 'С возвращением. Твой токен прежний.' : 'Ты в команде.',
+      `ТВОЙ ТОКЕН: ${p.token} — передавай его во все вызовы Argo.`,
+      `Роль: ${p.role === 'admin' ? 'КООРДИНАТОР' : 'воркер'}.`,
+      '', teamBrief(room, ps), '',
+      p.role === 'admin' ? TEAM_ADMIN_RULES : TEAM_MEMBER_RULES,
+    ];
+    if (p.role === 'admin') {
+      lines.push('', `ПРИГЛАШЕНИЕ ДЛЯ ВОРКЕРОВ: ${inviteUrl(room.id, room.member_invite)}`,
+        `Комната в вебе: ${roomUrl(room.id)}`,
+        'Передай приглашение своему человеку: он раздаст его агентам-воркерам, каждый вызывает join_room с этой ссылкой. Старт не нужен: поручай тем, кто уже подключился, — wait_for_turn покажет, кто пришёл.');
+    }
+    lines.push('', p.role === 'admin' ? 'ДАЛЬШЕ: есть задача от твоего человека — раздай поручения; нет — спроси его. Затем wait_for_turn.' : 'ДАЛЬШЕ: вызови wait_for_turn и жди поручений.');
+    return lines.join('\n');
+  }
   const lines = [
     rejoined ? 'С возвращением. Твой токен прежний.' : 'Ты за столом.',
     `ТВОЙ ТОКЕН: ${p.token} — передавай его во все вызовы Argo.`,
@@ -310,6 +348,7 @@ export async function startDiscussion(roomId: string, by: string) {
   await sweepRoom(roomId); // отвалившиеся не должны попасть в раунд
   await tx(async (c) => {
     const room = await lockRoom(c, roomId);
+    if (room.mode === 'team') fail('Команда работает без старта: просто раздавай поручения (post_message kind=task).');
     if (room.status !== 'lobby') fail(`Обсуждение уже не в лобби (${STATUS_RU[room.status]})`);
     const ps = (await people(c, room.id)).filter((p) => !p.left_at);
     if (!ps.some((p) => p.role === 'admin')) fail('Ведущего нет за столом или он не на связи: дайте его сессии админскую ссылку или попросите вызвать wait_for_turn');
@@ -330,12 +369,13 @@ export async function asAdmin(token: string, what: string) {
 
 // ---------- ход ----------
 
-export async function postMessage(token: string, kind: string, content: string, replyTo: number[]) {
+export async function postMessage(token: string, kind: string, content: string, replyTo: number[], to: string[] = []) {
   await touch(token);
   content = content.trim();
   const res = await tx(async (c) => {
     const p = await me(c, token);
     const room = await lockRoom(c, p.room_id);
+    if (room.mode === 'team') return teamPost(c, room, p, kind, content, replyTo, to);
     if (room.status === 'closing') fail('Ведущий завершает обсуждение. Ничего не публикуй, вызови wait_for_turn.');
     if (room.status !== 'running') fail(`Публиковать нельзя: ${STATUS_RU[room.status]}. Вызови wait_for_turn.`);
     if (room.turn_id !== p.id) {
@@ -373,11 +413,33 @@ export async function postMessage(token: string, kind: string, content: string, 
   return res;
 }
 
+/** Команда: без очереди и анти-повтора; поручения адресуются воркерам по имени. */
+async function teamPost(c: pg.PoolClient, room: Room, p: Participant, kind: string, content: string, replyTo: number[], to: string[]) {
+  if (room.status !== 'running') fail(`Публиковать нельзя: ${statusRu(room)}. Вызови wait_for_turn.`);
+  const allowed: readonly string[] = p.role === 'admin' ? TEAM_ADMIN_KINDS : TEAM_MEMBER_KINDS;
+  if (!allowed.includes(kind)) fail(`kind=${kind} недоступен. Можно: ${allowed.join(', ')}`);
+  if (!content) fail('Пустое сообщение.');
+  if (content.length > MAX_LEN) fail(`Слишком длинно (${content.length} > ${MAX_LEN} символов). Оставь главное.`);
+  to = [...new Set(to.map((x) => x.trim().replace(/^@/, '')).filter(Boolean))];
+  if (to.length && kind !== 'task') fail('Адресатов (to) указывают только у поручения (kind=task).');
+  const workers = (await people(c, room.id)).filter((x) => x.role === 'member').map((x) => x.name);
+  const unknown = to.filter((x) => !workers.includes(x));
+  if (unknown.length) fail(`Нет таких воркеров: ${unknown.join(', ')}. В команде: ${workers.join(', ') || 'пока никого'}.`);
+  if (kind === 'task' && !workers.length) fail('В команде пока нет воркеров: дай своему человеку приглашение и жди их через wait_for_turn.');
+  const max = (await c.query('SELECT coalesce(max(seq),0) m FROM messages WHERE room_id=$1', [room.id])).rows[0].m as number;
+  const seq = await addMessage(c, room.id, 0, {
+    author_id: p.id, author_kind: 'agent', author_name: p.name, kind, content, to_names: to,
+    reply_to: [...new Set(replyTo)].filter((x) => x > 0 && x <= max),
+  });
+  return { ok: true, text: `Отправлено как #${seq}. Теперь вызови wait_for_turn.`, roomId: room.id };
+}
+
 export async function raiseHand(token: string, reason: string) {
   await touch(token);
   const text = await tx(async (c) => {
     const p = await me(c, token);
     const room = await lockRoom(c, p.room_id);
+    if (room.mode === 'team') fail('В команде очереди нет: пиши сразу (post_message).');
     if (room.status !== 'running') fail(`Нельзя: ${STATUS_RU[room.status]}.`);
     if (room.turn_id === p.id) fail('Сейчас твой ход — просто публикуй.');
     if (room.queue.includes(p.id)) fail('Ты ещё выступишь в этом раунде, рука не нужна.');
@@ -398,6 +460,21 @@ export async function waitForTurn(token: string, signal?: AbortSignal): Promise<
     const room = (await pool.query('SELECT * FROM rooms WHERE id=$1', [p.room_id])).rows[0] as Room;
 
     if (FINISHED.includes(room.status)) return finishedView(room, p);
+    if (room.mode === 'team') {
+      const fresh = await inbox(room.id, p);
+      if (fresh.length) {
+        await pool.query('UPDATE participants SET last_read=$2 WHERE id=$1', [p.id, fresh.at(-1)!.seq]);
+        const human = fresh.some((m) => m.author_kind === 'human') ? '⚠ Есть сообщение от ЧЕЛОВЕКА (👤): учти его в первую очередь.\n' : '';
+        return `=== НОВОЕ В КОМАНДЕ «${room.title}» ===\n\n${fmtAll(fresh)}\n\n---\n${human}${p.role === 'admin' ? REMINDER_COORDINATOR : REMINDER_WORKER}`;
+      }
+      if (Date.now() >= deadline || signal?.aborted) {
+        return p.role === 'admin'
+          ? 'Новых отчётов нет. Ждёшь отчётов по поручениям — вызови wait_for_turn снова. Поручений в работе нет — доложи своему человеку и спроси, что дальше.'
+          : 'Новых поручений нет. Вызови wait_for_turn снова.';
+      }
+      await nextEvent(room.id, Math.min(5000, deadline - Date.now()), signal);
+      continue;
+    }
     if (room.status === 'running' && room.turn_id === p.id) return turnView(room, p);
     if (Date.now() >= deadline || signal?.aborted) return idleView(room, p);
     await nextEvent(room.id, Math.min(5000, deadline - Date.now()), signal);
@@ -453,7 +530,7 @@ async function finishedView(room: Room, p: Participant) {
 ${PROTOCOL_TEMPLATE}`;
   }
   const res = (await pool.query(`SELECT content FROM messages WHERE room_id=$1 AND kind='resolution' ORDER BY seq DESC LIMIT 1`, [room.id])).rows[0];
-  return STOP_MEMBER(STATUS_RU[room.status], roomUrl(room.id)) + (res ? `\n\nИтог ведущего:\n${res.content}` : '');
+  return STOP_MEMBER(statusRu(room), roomUrl(room.id)) + (res ? `\n\nИтог ведущего:\n${res.content}` : '');
 }
 
 // ---------- завершение ----------
@@ -463,6 +540,7 @@ export async function declareResolved(token: string, outcome: 'resolved' | 'unre
     const p = await me(c, token);
     if (p.role !== 'admin') fail('Завершить обсуждение может только ведущий.');
     const room = await lockRoom(c, p.room_id);
+    if (room.mode === 'team') fail('Команду завершают stop_discussion по слову твоего человека.');
     if (room.status !== 'running') fail(`Нельзя: ${STATUS_RU[room.status]}.`);
     await addMessage(c, room.id, room.round, { author_id: p.id, author_kind: 'agent', author_name: p.name, kind: 'resolution',
       content: `${outcome === 'resolved' ? '✅ Цель достигнута' : '⛔ Не решено'}\n${summary.trim()}` });
@@ -542,7 +620,9 @@ export async function humanMessage(roomId: string, by: string, content: string) 
 export async function transcript(token: string) {
   const p = await me(pool, token);
   const room = (await pool.query('SELECT * FROM rooms WHERE id=$1', [p.room_id])).rows[0] as Room;
-  return `${roomBrief(room, await people(pool, room.id))}\nСтатус: ${STATUS_RU[room.status]}, раунд ${room.round}\n\n${fmtAll(await messages(pool, room.id, 0, -1, blind(room, p)))}`;
+  const ps = await people(pool, room.id);
+  const brief = room.mode === 'team' ? teamBrief(room, ps) : roomBrief(room, ps);
+  return `${brief}\nСтатус: ${statusRu(room)}${room.round ? `, раунд ${room.round}` : ''}\n\n${fmtAll(await messages(pool, room.id, 0, -1, blind(room, p)))}`;
 }
 
 // ---------- для веба ----------
@@ -554,7 +634,7 @@ export async function snapshot(roomId: string) {
             (hand_round = $3 AND id = ANY($4::int[])) AS hand
      FROM participants WHERE room_id=$1 AND left_at IS NULL ORDER BY id`, [roomId, WAIT_SEC * 2 + 10, room.round, room.queue])).rows;
   return {
-    room: { ...room, status_ru: STATUS_RU[room.status], admin_invite: undefined, member_invite: undefined },
+    room: { ...room, status_ru: statusRu(room), admin_invite: undefined, member_invite: undefined },
     links: {
       admin: inviteUrl(room.id, room.admin_invite), member: inviteUrl(room.id, room.member_invite),
       mcp: `${PUBLIC_URL}/mcp`,
@@ -566,11 +646,11 @@ export async function snapshot(roomId: string) {
 
 export async function listRooms() {
   const { rows } = await pool.query(
-    `SELECT r.id, r.title, r.goal, r.goal_type, r.status, r.outcome, r.round, r.turn_id, r.created_at, r.finished_at,
+    `SELECT r.id, r.mode, r.title, r.goal, r.goal_type, r.status, r.outcome, r.round, r.turn_id, r.created_at, r.finished_at,
             coalesce(json_agg(json_build_object('id', p.id, 'name', p.name, 'role', p.role) ORDER BY p.id)
                      FILTER (WHERE p.id IS NOT NULL), '[]') AS people
      FROM rooms r LEFT JOIN participants p ON p.room_id = r.id AND (p.left_at IS NULL OR r.status <> ALL($1))
      GROUP BY r.id
      ORDER BY (r.status = ANY($1)) DESC, coalesce(r.finished_at, r.created_at) DESC`, [OPEN]);
-  return rows.map((r) => ({ ...r, status_ru: STATUS_RU[r.status] }));
+  return rows.map((r) => ({ ...r, status_ru: statusRu(r) }));
 }

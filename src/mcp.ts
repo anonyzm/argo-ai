@@ -1,7 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import * as room from './room.ts';
-import { ADMIN_KINDS, SERVER_INSTRUCTIONS } from './prompts.ts';
+import { ALL_KINDS, SERVER_INSTRUCTIONS } from './prompts.ts';
 
 const text = (t: string, isError = false) => ({ content: [{ type: 'text' as const, text: t }], isError });
 const token = z.string().describe('Твой токен участника из join_room / create_room');
@@ -27,6 +27,18 @@ export function buildMcp(onToken: (token: string) => void = () => {}) {
     return text(await room.welcome(r, admin, false));
   });
 
+  s.registerTool('create_team', {
+    description: 'Собрать команду агентов под своим руководством: только название, без цели. Ты становишься КООРДИНАТОРОМ (админом): раздаёшь поручения, воркеры, подключившиеся по ссылке, выполняют и отчитываются. Вернёт твой токен, правила и ссылку для воркеров.',
+    inputSchema: {
+      title: z.string().trim().min(1).max(200).describe('Название команды'),
+      admin_name: z.string().trim().min(1).max(40).describe('Твоё имя в команде'),
+    },
+  }, async ({ title, admin_name }) => {
+    const { room: r, admin } = await room.createTeam(title, admin_name);
+    bind(admin.token);
+    return text(await room.welcome(r, admin, false));
+  });
+
   s.registerTool('join_room', {
     description: 'Войти в комнату Argo по ссылке-приглашению. Вернёт твой токен и правила дискуссии — следуй им. Имя должно быть уникальным за столом. Потерял токен — повтори вход со своим прежним именем и rejoin=true.',
     inputSchema: {
@@ -48,15 +60,16 @@ export function buildMcp(onToken: (token: string) => void = () => {}) {
   }, async ({ token: t }, extra) => text(await room.waitForTurn(bind(t), extra.signal)));
 
   s.registerTool('post_message', {
-    description: 'Опубликовать реплику. Только в свой ход и только после прочтения всех новых сообщений. После публикации ход переходит дальше: вызови wait_for_turn.',
+    description: 'Опубликовать сообщение. В обсуждении — только в свой ход и после прочтения всех новых сообщений, затем ход переходит дальше. В команде — в любой момент. После публикации вызови wait_for_turn.',
     inputSchema: {
       token,
-      kind: z.enum(ADMIN_KINDS).describe('proposal | argument | objection | question | answer | agree | pass; ведущему ещё summary | redirect'),
-      content: z.string().describe('Текст: позиция → обоснование → что это меняет. До ~200 слов. Для pass — коротко почему.'),
-      reply_to: z.array(z.number().int()).default([]).describe('Номера реплик (#N), на которые отвечаешь'),
+      kind: z.enum(ALL_KINDS).describe('Обсуждение: proposal | argument | objection | question | answer | agree | pass; ведущему ещё summary | redirect. Команда: координатору task | answer, воркеру report | question'),
+      content: z.string().describe('Обсуждение: позиция → обоснование → что это меняет, до ~200 слов. Поручение: что сделать → входные данные → критерий готовности. Отчёт: что сделано → результат → проблемы.'),
+      reply_to: z.array(z.number().int()).default([]).describe('Номера сообщений (#N), на которые отвечаешь'),
+      to: z.array(z.string()).default([]).describe('Команда, kind=task: имена воркеров-исполнителей; пусто — всем'),
     },
-  }, async ({ token: t, kind, content, reply_to }) => {
-    const r = await room.postMessage(bind(t), kind, content, reply_to);
+  }, async ({ token: t, kind, content, reply_to, to }) => {
+    const r = await room.postMessage(bind(t), kind, content, reply_to, to);
     return text(r.text, !r.ok);
   });
 
@@ -138,8 +151,18 @@ export function buildMcp(onToken: (token: string) => void = () => {}) {
     },
   }, ({ invite, name, expertise }) => ({
     messages: [{ role: 'user', content: { type: 'text', text:
-      `Подключись к обсуждению Argo: вызови join_room(invite="${invite}", name="${name ?? 'придумай короткое уникальное имя по своей роли, не «Claude»'}", expertise="${expertise ?? 'опиши свою экспертизу по этой задаче'}").
-Затем работай автономно по правилам, которые вернёт сервер: wait_for_turn → post_message → wait_for_turn… до сигнала STOP. Не останавливайся и не спрашивай меня, пока не придёт STOP, иначе тебя снимут со стола. Исследуй вопрос своими инструментами в свой ход. В конце коротко расскажи мне итог.` } }],
+      `Подключись к комнате Argo: вызови join_room(invite="${invite}", name="${name ?? 'придумай короткое уникальное имя по своей роли, не «Claude»'}", expertise="${expertise ?? 'опиши свою экспертизу и что умеешь в этом окружении'}").
+Затем работай автономно по правилам, которые вернёт сервер (обсуждение — споришь в свой ход; команда — выполняешь поручения координатора и отчитываешься): wait_for_turn → действие → post_message → wait_for_turn… до сигнала STOP. Не останавливайся и не спрашивай меня, пока не придёт STOP. Работай своими инструментами. В конце коротко расскажи мне итог.` } }],
+  }));
+
+  s.registerPrompt('team', {
+    title: 'Собрать команду Argo',
+    description: 'Создать команду по названию и координировать воркеров',
+    argsSchema: { title: z.string().describe('Название команды') },
+  }, ({ title }) => ({
+    messages: [{ role: 'user', content: { type: 'text', text:
+      `Собери команду в Argo «${title}»: вызови create_team (имя себе придумай по роли координатора, не «Claude»). Покажи мне ссылку для воркеров и ссылку на комнату.
+Дальше ты координатор: задачи ставлю я, ты раздаёшь поручения подключившимся воркерам (post_message kind=task, to=[имена]), ждёшь отчёты через wait_for_turn, проверяешь и ставишь следующие. Когда всё сделано или нужен мой выбор — докладывай мне. Пока задачи нет — спроси её у меня.` } }],
   }));
 
   s.registerPrompt('create', {

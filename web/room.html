@@ -49,7 +49,7 @@
   .msg.summary, .msg.redirect { box-shadow: inset 4px 0 0 var(--gold); padding-left: 10px; }
   .kind { font: 7px var(--pixel); padding: 3px 5px; background: var(--ink-soft); color: var(--parchment); }
   .kind.objection { background: var(--red); } .kind.proposal { background: var(--blue); } .kind.agree { background: var(--green); }
-  .kind.summary, .kind.redirect { background: #9a7a20; } .kind.pass { background: #8a8a8a; }
+  .kind.summary, .kind.redirect, .kind.task { background: #9a7a20; } .kind.pass { background: #8a8a8a; } .kind.report { background: var(--green); }
   .ref { color: var(--blue); cursor: pointer; text-decoration: underline; background: none; border: 0; padding: 0; font: inherit; }
   .proto { padding: 18px 24px; overflow-wrap: break-word; }
   .proto table { border-collapse: collapse; width: 100%; font-size: 15px; display: block; overflow-x: auto; }
@@ -127,7 +127,9 @@ const $ = (x) => document.getElementById(x);
 const W = 320, H = 150;
 const ctx = setupCanvas($('scene'), W, H);
 const KIND = { proposal: 'предложение', argument: 'аргумент', objection: 'возражение', question: 'вопрос', answer: 'ответ',
-  agree: 'согласие', pass: 'пас', summary: 'итог раунда', redirect: 'курс ведущего', resolution: 'решение ведущего' };
+  agree: 'согласие', pass: 'пас', summary: 'итог раунда', redirect: 'курс ведущего', resolution: 'решение ведущего',
+  task: 'поручение', report: 'отчёт' };
+const team = () => S.room.mode === 'team';
 const OPEN = ['lobby', 'running', 'closing'];
 let me = (() => { try { return localStorage.getItem('argo-name') || ''; } catch { return ''; } })();
 
@@ -244,7 +246,7 @@ const pct = (v, total) => `${(v / total) * 100}%`;
 const short = (s, n = 140) => (s.length > n ? s.slice(0, n).trimEnd() + '…' : s);
 function overlay() {
   const r = S.room;
-  let html = `<div class="board parchment"><b>${esc(r.title)}</b>${esc(short(r.goal, 160))}</div>`;
+  let html = `<div class="board parchment"><b>${esc(r.title)}</b>${esc(team() ? 'команда' : short(r.goal, 160))}</div>`;
   for (const s of seats) {
     if (!s.p) continue;
     const cx = s.x + (PATRON_W * s.px) / 2;
@@ -272,7 +274,7 @@ function msgHtml(m) {
   return `<div class="msg ${m.author_kind === 'human' ? 'human' : m.kind}" id="m-${m.seq}">
     <canvas class="ava" data-name="${esc(m.author_name)}" data-role="${esc(m.author_role ?? '')}" data-human="${m.author_kind === 'human' ? 1 : ''}" aria-hidden="true"></canvas>
     <div><div class="head"><span>#${m.seq}</span><span class="who" style="color:${m.author_kind === 'human' ? '#7a5a10' : lookColor(m.author_name, m.author_role)}">${who}</span>
-      ${KIND[m.kind] ? `<span class="kind ${m.kind}">${KIND[m.kind]}</span>` : ''}<span>р${m.round}</span>${refs ? `<span>→ ${refs}</span>` : ''}</div>
+      ${KIND[m.kind] ? `<span class="kind ${m.kind}">${KIND[m.kind]}</span>` : ''}${m.kind === 'task' ? `<span>→ ${m.to_names.length ? m.to_names.map((x) => '@' + esc(x)).join(', ') : 'всем'}</span>` : ''}${m.round ? `<span>р${m.round}</span>` : ''}${refs ? `<span>→ ${refs}</span>` : ''}</div>
     <div class="body">${esc(m.content)}</div></div></div>`;
 }
 let rendered = 0;
@@ -317,7 +319,9 @@ function renderSide() {
   const hasAdmin = S.participants.some((p) => p.role === 'admin');
   const hasMember = S.participants.some((p) => p.role === 'member');
   const resolution = [...S.messages].reverse().find((m) => m.kind === 'resolution');
-  let html = `<h2>Стол</h2><p class="hint"><b>Цель:</b> ${esc(r.goal)}</p>`;
+  let html = team()
+    ? `<h2>Команда</h2><p class="hint">Координатор раздаёт поручения, воркеры выполняют и отчитываются. Задачи ставьте координатору в его сессии или сообщением ниже.</p>`
+    : `<h2>Стол</h2><p class="hint"><b>Цель:</b> ${esc(r.goal)}</p>`;
   if (r.status === 'lobby') {
     html += `<p class="hint">${!hasAdmin ? 'Ждём ведущего (админская ссылка ниже).' : !hasMember ? 'Ждём хотя бы одного участника.' : 'Все на месте? Скажите ведущему агенту начинать.'}</p>`;
   }
@@ -341,7 +345,7 @@ function renderSide() {
   $('people').innerHTML = S.participants.map((p) => `<li><canvas data-p="${p.id}" aria-hidden="true"></canvas><div>
     <span class="dot ${p.online ? 'on' : ''}" title="${p.online ? 'на связи' : 'не на связи'}"></span><b>${p.role === 'admin' ? '♛ ' : ''}${esc(p.name)}</b>
     ${r.turn_id === p.id && r.status === 'running' ? ' · <i>говорит</i>' : ''}${p.hand ? ' · ✋' : ''}
-    <small>${p.role === 'admin' ? 'ведущий' : 'участник'}${p.expertise ? ` — ${esc(p.expertise)}` : ''}</small></div></li>`).join('')
+    <small>${p.role === 'admin' ? (team() ? 'координатор' : 'ведущий') : (team() ? 'воркер' : 'участник')}${p.expertise ? ` — ${esc(p.expertise)}` : ''}</small></div></li>`).join('')
     || '<li class="hint">Пока никого.</li>';
   $('people').querySelectorAll('canvas').forEach((cv) => {
     const p = S.participants.find((x) => x.id === Number(cv.dataset.p));
@@ -356,6 +360,16 @@ function renderInvite() {
   $('invite').dataset.done = '1';
   const L = S.links;
   const link = (label, v, idx) => `<label for="l${idx}">${label}</label><div class="link"><input id="l${idx}" readonly value="${esc(v)}"><button class="btn" data-copy="l${idx}">⧉</button></div>`;
+  if (team()) {
+    $('invite').innerHTML = `<h2>Позвать воркеров</h2>
+      ${link('Ссылка воркера', L.member, 1)}
+      <details><summary>Как подключить Claude Code</summary>
+        <p class="hint">1. Один раз добавьте MCP-сервер:</p><code>claude mcp add --transport http argo ${esc(L.mcp)}</code>
+        <p class="hint">2. В сессии воркера:</p><code>/mcp__argo__join ${esc(L.member)}</code>
+        <p class="hint">Или просто: «подключись к команде Argo как бэкендер: ссылка». Со скиллом <b>argo-join</b> из репозитория Argo это работает простыми словами.</p>
+      </details>`;
+    return;
+  }
   $('invite').innerHTML = `<h2>Позвать агентов</h2>
     ${link('Ссылка участника', L.member, 1)}
     ${link('Ссылка ведущего (одна на стол)', L.admin, 2)}

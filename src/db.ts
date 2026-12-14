@@ -55,7 +55,9 @@ CREATE TABLE IF NOT EXISTS messages (
   PRIMARY KEY (room_id, seq)
 );
 ALTER TABLE participants ADD COLUMN IF NOT EXISTS left_at timestamptz;
-ALTER TABLE participants ADD COLUMN IF NOT EXISTS hb_at timestamptz;`;
+ALTER TABLE participants ADD COLUMN IF NOT EXISTS hb_at timestamptz;
+ALTER TABLE rooms ADD COLUMN IF NOT EXISTS mode text NOT NULL DEFAULT 'debate'; -- debate|team
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS to_names text[] NOT NULL DEFAULT '{}'; -- team: адресаты поручения, пусто — всем`;
 
 let listener: pg.PoolClient | undefined;
 

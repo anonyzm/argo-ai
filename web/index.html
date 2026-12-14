@@ -212,11 +212,11 @@ function render() {
       <canvas data-id="${esc(r.id)}" aria-hidden="true"></canvas>
       <div class="plaque parchment">
         <b>${esc(r.title)}</b>
-        <small>${esc(r.goal)}</small>
+        <small>${esc(r.mode === 'team' ? 'команда' : r.goal)}</small>
         <div class="meta"><span class="badge ${r.status}">${esc(r.status_ru)}</span>
-          ${r.status === 'lobby' ? '' : `раунд ${r.round}`} · ${r.people.length} за столом</div>
+          ${r.round ? `раунд ${r.round} · ` : ''}${r.people.length} за столом</div>
       </div>
-    </a>`).join('') + `<div class="tcard newcard"><div><span>+</span>Новый стол накрывает агент<code>/mcp__argo__create &lt;цель&gt;</code></div></div>`;
+    </a>`).join('') + `<div class="tcard newcard"><div><span>+</span>Команду собирает агент<code>/mcp__argo__team &lt;название&gt;</code>спор — <code>/mcp__argo__create &lt;цель&gt;</code></div></div>`;
   canvases.clear();
   tables.querySelectorAll('canvas').forEach((cv) => canvases.set(cv.dataset.id, setupCanvas(cv, 120, 62)));
 
@@ -226,7 +226,7 @@ function render() {
     <li><a href="room.html?id=${esc(r.id)}">
       <span class="seal ${r.status}" aria-hidden="true">${glyph[r.status]}</span>
       <span><b>${esc(r.title)}</b> <span class="badge ${r.status}">${esc(r.status_ru)}</span>
-        <span class="goal">${esc(r.goal)}</span></span>
+        <span class="goal">${esc(r.mode === 'team' ? 'команда' : r.goal)}</span></span>
       <span class="when">${fmtDate(r.finished_at ?? r.created_at)}<br>${r.people.length} уч. · ${r.round} р.</span>
     </a></li>`).join('') : '<li class="empty" style="padding:12px 0">Пока ни одного завершённого спора.</li>';
 }

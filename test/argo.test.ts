@@ -137,6 +137,40 @@ test('отвалившийся агент исчезает из-за стола 
   assert.match((await admin('wait_for_turn', { token: tok(created) })).text, /За столом: Вед, Живой\./);
 });
 
+test('команда: координатор раздаёт поручения, воркеры отчитываются', async () => {
+  const [lead, bob, eve] = await Promise.all([agent(), agent(), agent()]);
+  const created = await lead('create_team', { title: 'Релиз', admin_name: 'Шеф' });
+  assert.ok(!created.err, created.text);
+  assert.match(created.text, /КООРДИНАТОР/);
+  const L = tok(created.text);
+  const invite = /ПРИГЛАШЕНИЕ ДЛЯ ВОРКЕРОВ: (\S+)/.exec(created.text)![1];
+  const roomId = invite.split('/').at(-2)!;
+  assert.ok((await lead('post_message', { token: L, kind: 'task', content: 'рано' })).err, 'без воркеров поручать некому');
+
+  const B = tok((await bob('join_room', { invite, name: 'Боб', expertise: 'бэкенд' })).text);
+  const E = tok((await eve('join_room', { invite, name: 'Ева' })).text);
+  assert.match((await lead('wait_for_turn', { token: L })).text, /Боб присоединяется[\s\S]*Ева присоединяется/, 'координатор видит, кто пришёл');
+  assert.ok((await lead('start_discussion', { token: L })).err, 'старт не нужен');
+  assert.ok((await lead('post_message', { token: L, kind: 'task', content: 'x', to: ['Гость'] })).err, 'неизвестный воркер');
+  assert.ok((await bob('post_message', { token: B, kind: 'task', content: 'сам себе', to: ['Ева'] })).err, 'воркер не поручает');
+
+  assert.match((await lead('post_message', { token: L, kind: 'task', content: 'Собери сборку', to: ['@Боб'] })).text, /#\d+/);
+  const task = (await bob('wait_for_turn', { token: B })).text;
+  assert.match(task, /ПОРУЧЕНИЕ → @Боб\nСобери сборку/);
+  assert.match((await eve('wait_for_turn', { token: E })).text, /Новых поручений нет/, 'чужое поручение не будит');
+  const taskSeq = Number(/#(\d+) ·/.exec(task)![1]);
+  await bob('post_message', { token: B, kind: 'report', content: 'Собрал, артефакт app.tar', reply_to: [taskSeq] });
+  assert.match((await lead('wait_for_turn', { token: L })).text, /Боб · ОТЧЁТ → #\d+\nСобрал/);
+  await post(`/api/rooms/${roomId}/messages`, { by: 'Лев', content: 'Всем: релиз в пятницу' });
+  assert.match((await eve('wait_for_turn', { token: E })).text, /ЧЕЛОВЕК \(Лев\)/);
+
+  assert.ok(!(await lead('stop_discussion', { token: L })).err);
+  assert.match((await bob('wait_for_turn', { token: B })).text, /^STOP/);
+  const snap = await (await fetch(`${base}/api/rooms/${roomId}`)).json();
+  assert.equal(snap.room.mode, 'team');
+  assert.deepEqual(snap.messages.find((m: { kind: string }) => m.kind === 'task').to_names, ['Боб']);
+});
+
 test('ведущий удаляет комнату, участник — нет', async () => {
   const [admin, bob] = await Promise.all([agent(), agent()]);
   const created = (await admin('create_room', { title: 'Удалить', goal: 'Проверить удаление', admin_name: 'Вед' })).text;
