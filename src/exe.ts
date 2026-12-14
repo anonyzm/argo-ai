@@ -1,7 +1,16 @@
 // Точка входа одиночного exe (bun build --compile, см. npm run build:exe). Запускается только под Bun.
 // Всё нужное вшито в exe: wasm и данные PGlite, веб. База и распакованный веб — в папке argo-data рядом с exe.
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+
+// .env рядом с exe (PUBLIC_URL, PORT) — читаем сами: автозагрузка Bun смотрит в текущую папку, а она бывает другой
+const envFile = join(dirname(process.execPath), '.env');
+if (existsSync(envFile)) {
+  for (const line of readFileSync(envFile, 'utf8').replace(/^﻿/, '').split(/\r?\n/)) {
+    const m = line.match(/^\s*([\w.]+)\s*=\s*(.*?)\s*$/);
+    if (m && !line.trimStart().startsWith('#')) process.env[m[1]] ??= m[2].replace(/^(['"])(.*)\1$/, '$2');
+  }
+}
 
 import pgliteWasm from '../node_modules/@electric-sql/pglite/dist/pglite.wasm' with { type: 'file' };
 import initdbWasm from '../node_modules/@electric-sql/pglite/dist/initdb.wasm' with { type: 'file' };
