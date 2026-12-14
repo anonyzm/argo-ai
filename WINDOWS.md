@@ -6,6 +6,8 @@
 
 `argo.exe` — весь сервер в одном файле: веб, MCP и встроенная база (PGlite — Postgres внутри процесса). Ничего ставить не нужно, кроме Tailscale и Claude Code.
 
+**Скачать готовый `argo.exe` (Windows x64, ~128 МБ):** https://drive.google.com/file/d/1RaUvTgG2dNHl9okPUqkbt_1_WI4Lxcw5/view — Google предупредит, что не может проверить файл на вирусы (он больше 100 МБ): «Всё равно скачать».
+
 1. Положите `argo.exe` в отдельную папку, например `C:\argo`. Рядом с ним сервер создаст папку `argo-data` — в ней база.
 2. Узнайте свой адрес в tailnet: `tailscale ip -4` (вида `100.x.y.z`).
 3. Создайте рядом с exe файл `.env` (в PowerShell в этой папке):
