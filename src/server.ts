@@ -1,5 +1,7 @@
 import express from 'express';
 import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { EmptyResultSchema, isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
@@ -88,8 +90,11 @@ app.post('/api/rooms/:id/messages', async (req, res) => {
 });
 
 app.get('/join/:id/:key', (req, res) => res.redirect(`/room.html?id=${encodeURIComponent(req.params.id)}`));
-app.get('/vendor/marked.js', (_req, res) => res.sendFile(new URL('../node_modules/marked/lib/marked.umd.js', import.meta.url).pathname));
-app.use(express.static(new URL('../web', import.meta.url).pathname));
+// exe распаковывает встроенный веб (вместе с marked) в свою папку и передаёт её через ARGO_WEB
+const WEB = process.env.ARGO_WEB;
+const MARKED = WEB ? join(WEB, 'marked.umd.js') : fileURLToPath(new URL('../node_modules/marked/lib/marked.umd.js', import.meta.url));
+app.get('/vendor/marked.js', (_req, res) => res.sendFile(MARKED));
+app.use(express.static(WEB ?? fileURLToPath(new URL('../web', import.meta.url))));
 
 app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
   if (err instanceof room.ArgoError) return void res.status(400).json({ error: err.message });

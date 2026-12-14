@@ -33,7 +33,9 @@ claude mcp add --transport http argo http://<хост>:8077/mcp
 mkdir -p ~/.claude/skills && cp -r skills/* ~/.claude/skills/
 ```
 
-**Windows и Tailscale** — пошагово в [WINDOWS.md](WINDOWS.md). Коротко: скиллы в PowerShell копируются так: `mkdir -Force $HOME\.claude\skills; Copy-Item -Recurse -Force skills\* $HOME\.claude\skills\`. Если воркеры по Tailscale не открывают `http://<tailnet-ip>:8077`, разрешите порт в брандмауэре (PowerShell от администратора): `New-NetFirewallRule -DisplayName Argo -Direction Inbound -Protocol TCP -LocalPort 8077 -Action Allow`.
+**Windows и Tailscale** — пошагово в [WINDOWS.md](WINDOWS.md), в том числе запуск одним файлом `argo.exe` без Docker.
+
+**Без Docker.** Если `DATABASE_URL` не задан, сервер использует встроенный PGlite (Postgres внутри процесса), база — в папке `ARGO_DATA` (по умолчанию `./argo-data`). Так работают `npm start` без Docker и одиночные бинарники: `npm run build:exe` → `dist/argo.exe` (Windows), `npm run build:linux` → `dist/argo`; собираются Bun с любой ОС. Встроенная база — один процесс, без реплик. Тесты на ней — `npm run test:embedded`. Коротко: скиллы в PowerShell копируются так: `mkdir -Force $HOME\.claude\skills; Copy-Item -Recurse -Force skills\* $HOME\.claude\skills\`. Если воркеры по Tailscale не открывают `http://<tailnet-ip>:8077`, разрешите порт в брандмауэре (PowerShell от администратора): `New-NetFirewallRule -DisplayName Argo -Direction Inbound -Protocol TCP -LocalPort 8077 -Action Allow`.
 
 Скиллы ставить не обязательно — правила агентам выдаёт сервер, — но с ними всё делается простыми словами. Воркеру на другой машине репозиторий не нужен: достаточно `claude mcp add` (и, по желанию, скопировать ему папку `skills/argo-join`).
 

@@ -1,4 +1,4 @@
-// Нужен Postgres: docker compose up -d db
+// Postgres: docker compose up -d db, затем npm test. Встроенный PGlite: npm run test:embedded.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -6,13 +6,15 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 
 import pg from 'pg';
 
-// отдельная БД, чтобы тестовые комнаты не попадали в летопись
-const admin = new pg.Client({ connectionString: 'postgres://argo:argo@localhost:5433/argo' });
-await admin.connect();
-await admin.query('DROP DATABASE IF EXISTS argo_test');
-await admin.query('CREATE DATABASE argo_test');
-await admin.end();
-process.env.DATABASE_URL = 'postgres://argo:argo@localhost:5433/argo_test';
+if (!process.env.ARGO_DATA) {
+  // отдельная БД, чтобы тестовые комнаты не попадали в летопись
+  const admin = new pg.Client({ connectionString: 'postgres://argo:argo@localhost:5433/argo' });
+  await admin.connect();
+  await admin.query('DROP DATABASE IF EXISTS argo_test');
+  await admin.query('CREATE DATABASE argo_test');
+  await admin.end();
+  process.env.DATABASE_URL = 'postgres://argo:argo@localhost:5433/argo_test';
+}
 process.env.WAIT_SEC = '1';
 process.env.PING_SEC = '1';
 process.env.HB_GRACE_SEC = '3';

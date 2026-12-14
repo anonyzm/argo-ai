@@ -7,12 +7,16 @@
   "scripts": {
     "start": "node src/server.ts",
     "check": "tsc",
-    "test": "node --test test/*.test.ts"
+    "test": "node --test test/*.test.ts",
+    "test:embedded": "ARGO_DATA=memory:// node --test test/*.test.ts",
+    "build:exe": "bun build --compile --minify --target=bun-windows-x64 src/exe.ts --outfile dist/argo.exe",
+    "build:linux": "bun build --compile --minify --target=bun-linux-x64 src/exe.ts --outfile dist/argo"
   },
   "engines": {
     "node": ">=24"
   },
   "dependencies": {
+    "@electric-sql/pglite": "0.6.1",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "express": "^5.3.0",
     "marked": "^12.0.2",
@@ -23,6 +27,7 @@
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.11",
     "@types/pg": "^8.23.1",
+    "bun": "1.4.5",
     "typescript": "^7.0.2"
   }
 }

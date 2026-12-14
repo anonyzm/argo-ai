@@ -1,10 +1,18 @@
 import pg from 'pg';
 import { EventEmitter } from 'node:events';
+import { createPgConfig } from '@electric-sql/pglite/node-postgres';
 
-export const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL ?? 'postgres://argo:argo@localhost:5433/argo' });
+// DATABASE_URL задан — внешний Postgres (docker compose). Нет — встроенный PGlite: Postgres в процессе,
+// база в папке ARGO_DATA (memory:// — в памяти). Пул у PGlite на одно соединение, транзакции идут по очереди.
+// Сборка exe кладёт сюда wasm-модули и fsBundle PGlite, которые иначе ищутся рядом с пакетом.
+const EMBEDDED_OPTS = (globalThis as { ARGO_PGLITE?: object }).ARGO_PGLITE ?? {};
+export const embedded = !process.env.DATABASE_URL;
+export const pool = new pg.Pool(embedded
+  ? createPgConfig(process.env.ARGO_DATA ?? './argo-data', EMBEDDED_OPTS)
+  : { connectionString: process.env.DATABASE_URL });
 
 // Событие с id комнаты при любом изменении в ней. Источник — Postgres LISTEN/NOTIFY,
-// поэтому будит ожидающих на всех репликах сервера.
+// поэтому будит ожидающих на всех репликах сервера. Встроенный PGlite — один процесс, будим напрямую.
 export const bus = new EventEmitter();
 bus.setMaxListeners(0);
 
@@ -63,6 +71,7 @@ let listener: pg.PoolClient | undefined;
 
 export async function initDb() {
   await pool.query(SCHEMA);
+  if (embedded) return;
   listener = await pool.connect();
   listener.on('notification', (n) => n.payload && bus.emit(n.payload));
   // shortcut: потеря LISTEN-соединения роняет процесс, перезапуск — на docker/k8s
@@ -75,7 +84,10 @@ export async function closeDb() {
   await pool.end();
 }
 
-export const notify = (roomId: string) => pool.query(`SELECT pg_notify('argo', $1)`, [roomId]);
+export const notify = async (roomId: string) => {
+  if (embedded) bus.emit(roomId);
+  else await pool.query(`SELECT pg_notify('argo', $1)`, [roomId]);
+};
 
 export async function tx<T>(fn: (c: pg.PoolClient) => Promise<T>): Promise<T> {
   const c = await pool.connect();
